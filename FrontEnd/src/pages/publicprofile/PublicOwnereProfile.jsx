@@ -74,7 +74,7 @@ export default function PublicOwnereProfile() {
   const ownerCity = salons[0]?.city || "No city available";
   const ownerImage = resolveMediaUrl(owner?.image_profile || owner?.user?.avatar || IMAGES.profile, IMAGES.profile);
   const heroImage = resolveMediaUrl(
-    owner?.user?.cover_image || salons[0]?.galleries?.[0]?.image || IMAGES.hero,
+    salons[0]?.cover_image || owner?.user?.cover_image || salons[0]?.galleries?.[0]?.image || IMAGES.hero,
     IMAGES.hero
   );
   const galleryImages = salons
@@ -196,7 +196,7 @@ export default function PublicOwnereProfile() {
                         <img
                           alt={salon.salon_name}
                           className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                          src={resolveMediaUrl(salon?.galleries?.[0]?.image || ownerImage, ownerImage)}
+                          src={resolveMediaUrl(salon?.cover_image || salon?.galleries?.[0]?.image || ownerImage, ownerImage)}
                         />
                       </div>
                       <div className="p-6">

@@ -276,7 +276,7 @@ const buildSalonResults = (owners) => {
         type: 'salon',
         name: salon?.salon_name || owner?.user?.name || 'Salon',
         imageUrl: resolveMediaUrl(
-          salon?.galleries?.[0]?.image || owner?.image_profile || owner?.user?.avatar || '',
+          salon?.cover_image || salon?.galleries?.[0]?.image || owner?.image_profile || owner?.user?.avatar || '',
           DEFAULT_MEDIA_FALLBACK
         ),
         rating: getRatingLabel(salon?.average_rating ?? salon?.rating ?? owner?.average_rating ?? owner?.rating),

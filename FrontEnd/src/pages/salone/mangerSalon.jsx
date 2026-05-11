@@ -27,6 +27,7 @@ import markerShadow from 'leaflet/dist/images/marker-shadow.png';
 import { normalizeRole } from '../../utils/dashboardPath';
 import { DEFAULT_MEDIA_FALLBACK, resolveMediaUrl } from '../../utils/mediaUrl';
 import { ensureCityOption } from '../../utils/moroccoCities';
+import { optimizeImageFileToDataUrl } from '../../utils/imageUtils';
 import ServiceModal from './ServiceModal';
 import PackageModal from './PackageModal';
 import {
@@ -44,10 +45,12 @@ import {
   updateSalonService,
   updateSalonGeneralInfo,
 } from '../../slices/saloneSlice';
+import { clearReviewFeedback, fetchSalonReviews } from '../../slices/reviewSlice';
 
-const TABS = ['Overview', 'General Info', 'Services', 'Packages', 'Gallery', 'Reservations'];
+const TABS = ['Overview', 'General Info', 'Services', 'Packages', 'Gallery', 'Reservations', 'Reviews'];
 const DEFAULT_SALON_LATITUDE = 33.5731;
 const DEFAULT_SALON_LONGITUDE = -7.5898;
+const OPENING_HOUR_DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 
 delete L.Icon.Default.prototype._getIconUrl;
 
@@ -56,6 +59,70 @@ L.Icon.Default.mergeOptions({
   iconUrl: markerIcon,
   shadowUrl: markerShadow,
 });
+
+const createDefaultOpeningHours = () =>
+  OPENING_HOUR_DAYS.reduce((accumulator, day) => {
+    accumulator[day] = {
+      open: '09:00',
+      close: day === 'Saturday' ? '16:00' : day === 'Thursday' || day === 'Friday' ? '20:00' : '18:00',
+      isClosed: day === 'Sunday',
+    };
+    return accumulator;
+  }, {});
+
+const DEFAULT_OPENING_HOURS = createDefaultOpeningHours();
+
+const normalizeDayKey = (value) => String(value ?? '').trim().toLowerCase();
+
+const normalizeTimeInput = (value) => {
+  const normalized = String(value ?? '').trim();
+  const match = normalized.match(/^(\d{1,2}):(\d{2})(?::\d{2})?$/);
+  if (!match) return '';
+
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  if (!Number.isFinite(hours) || !Number.isFinite(minutes)) return '';
+  if (hours < 0 || hours > 23 || minutes < 0 || minutes > 59) return '';
+
+  return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`;
+};
+
+const buildOpeningHoursDraft = (rawHours) => {
+  const draft = OPENING_HOUR_DAYS.reduce((accumulator, day) => {
+    accumulator[day] = {
+      ...DEFAULT_OPENING_HOURS[day],
+      isClosed: true,
+    };
+    return accumulator;
+  }, {});
+
+  const entries = Array.isArray(rawHours)
+    ? rawHours
+    : rawHours && typeof rawHours === 'object'
+      ? Object.entries(rawHours).map(([day, value]) => ({ day, ...(value || {}) }))
+      : [];
+
+  entries.forEach((entry) => {
+    const matchedDay = OPENING_HOUR_DAYS.find(
+      (day) => normalizeDayKey(day) === normalizeDayKey(entry?.day)
+    );
+
+    if (!matchedDay) return;
+
+    const open = normalizeTimeInput(entry?.open ?? entry?.open_time);
+    const close = normalizeTimeInput(entry?.close ?? entry?.close_time);
+    const explicitClosed = Boolean(entry?.isClosed ?? entry?.is_closed);
+    const hasTimeRange = Boolean(open && close);
+
+    draft[matchedDay] = {
+      open: hasTimeRange ? open : draft[matchedDay].open,
+      close: hasTimeRange ? close : draft[matchedDay].close,
+      isClosed: explicitClosed || !hasTimeRange,
+    };
+  });
+
+  return draft;
+};
 
 const parseCount = (value) => {
   const parsed = Number(value);
@@ -183,6 +250,71 @@ function MapClickHandler({ onChange }) {
   return null;
 }
 
+function ManagerSalonReviewCard({ review }) {
+  const author = String(review?.client?.name ?? '').trim() || 'Client';
+  const avatar = resolveMediaUrl(review?.client?.avatar || '', '');
+  const reviewPhoto = resolveMediaUrl(review?.photo || '', '');
+  const comment = String(review?.comment ?? '').trim() || 'No written comment.';
+  const dateLabel = String(review?.created_human ?? '').trim() || 'Recently';
+  const normalizedRating = Math.min(5, Math.max(1, Number(review?.rating) || 1));
+  const authorInitial = author.charAt(0).toUpperCase();
+
+  return (
+    <article className="rounded-xl border border-slate-100 bg-white p-4">
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <div className="h-10 w-10 overflow-hidden rounded-full bg-slate-100 flex items-center justify-center text-sm font-bold text-slate-600">
+            {avatar ? (
+              <img
+                src={avatar}
+                alt={author}
+                className="h-full w-full object-cover"
+                referrerPolicy="no-referrer"
+                onError={(event) => {
+                  event.currentTarget.onerror = null;
+                  event.currentTarget.src = DEFAULT_MEDIA_FALLBACK;
+                }}
+              />
+            ) : (
+              authorInitial
+            )}
+          </div>
+
+          <div>
+            <p className="text-sm font-bold text-on-surface">{author}</p>
+            <div className="mt-1 flex items-center gap-0.5">
+              {Array.from({ length: 5 }).map((_, index) => (
+                <Star
+                  key={`${review?.id ?? author}-star-${index}`}
+                  className={`h-3.5 w-3.5 ${index < normalizedRating ? 'fill-amber-400 text-amber-400' : 'text-slate-300'}`}
+                />
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <span className="text-[11px] font-semibold text-slate-500">{dateLabel}</span>
+      </div>
+
+      <p className="mt-3 text-sm leading-relaxed text-slate-700 italic">"{comment}"</p>
+
+      {reviewPhoto && (
+        <div className="mt-3 overflow-hidden rounded-lg border border-slate-100">
+          <img
+            src={reviewPhoto}
+            alt={`${author} review`}
+            className="h-44 w-full object-cover"
+            referrerPolicy="no-referrer"
+            onError={(event) => {
+              event.currentTarget.style.display = 'none';
+            }}
+          />
+        </div>
+      )}
+    </article>
+  );
+}
+
 function SalonLocationMap({ latitude, longitude, salonName, onChange }) {
   const position = [Number(latitude), Number(longitude)];
 
@@ -218,9 +350,12 @@ export default function ManagerSalon() {
     city: '',
     address: '',
     description: '',
+    cover_image: '',
     latitude: '',
     longitude: '',
   });
+  const [coverImageDirty, setCoverImageDirty] = useState(false);
+  const [openingHoursDraft, setOpeningHoursDraft] = useState(() => buildOpeningHoursDraft(null));
   const [generalInfoValidationError, setGeneralInfoValidationError] = useState('');
 
   const [isServiceDialogOpen, setIsServiceDialogOpen] = useState(false);
@@ -231,6 +366,7 @@ export default function ManagerSalon() {
   const [deletingPackId, setDeletingPackId] = useState(null);
   const [deletingGalleryId, setDeletingGalleryId] = useState(null);
   const galleryFileInputRef = useRef(null);
+  const coverImageInputRef = useRef(null);
   const generalInfoCityOptions = useMemo(() => ensureCityOption(generalInfo.city), [generalInfo.city]);
 
   const dispatch = useDispatch();
@@ -264,6 +400,13 @@ export default function ManagerSalon() {
     galleryError,
     galleryMessage,
   } = useSelector((state) => state.salon);
+  const {
+    reviews: reviewItems,
+    loading: reviewsLoading,
+    error: reviewsError,
+    targetType: reviewTargetType,
+    targetId: reviewTargetId,
+  } = useSelector((state) => state.review);
 
   useEffect(() => {
     if (role === 'owner') {
@@ -287,10 +430,52 @@ export default function ManagerSalon() {
     return salons.find((item) => String(item?.id) === String(salonId)) || null;
   }, [salons, salonId]);
 
-  const rawRating = Number(salon?.average_rating ?? salon?.rating ?? owner?.average_rating ?? owner?.rating ?? 0);
-  const rating = Number.isFinite(rawRating) && rawRating > 0 ? rawRating.toFixed(1) : 'New';
+  const salonIdAsNumber = useMemo(() => {
+    const source = salon?.id ?? salonId;
+    const parsed = Number(source);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+  }, [salon?.id, salonId]);
 
-  const reviewCount = parseCount(salon?.reviews_count ?? salon?.reviewsCount ?? owner?.reviews_count ?? owner?.reviewsCount);
+  useEffect(() => {
+    if (!salonIdAsNumber) return;
+
+    dispatch(clearReviewFeedback());
+    dispatch(fetchSalonReviews({ salonId: salonIdAsNumber }));
+  }, [dispatch, salonIdAsNumber]);
+
+  const salonReviews = useMemo(() => {
+    if (reviewTargetType !== 'salon') return [];
+    if (Number(reviewTargetId) !== Number(salonIdAsNumber)) return [];
+    return Array.isArray(reviewItems) ? reviewItems : [];
+  }, [reviewItems, reviewTargetId, reviewTargetType, salonIdAsNumber]);
+
+  const fallbackRawRating = Number(salon?.average_rating ?? salon?.rating ?? owner?.average_rating ?? owner?.rating ?? 0);
+  const fallbackRatingLabel = Number.isFinite(fallbackRawRating) && fallbackRawRating > 0 ? fallbackRawRating.toFixed(1) : 'New';
+  const fallbackReviewCount = parseCount(salon?.reviews_count ?? salon?.reviewsCount ?? owner?.reviews_count ?? owner?.reviewsCount);
+
+  const reviewStats = useMemo(() => {
+    if (!Array.isArray(salonReviews) || salonReviews.length === 0) {
+      return {
+        averageLabel: fallbackRatingLabel,
+        count: fallbackReviewCount,
+      };
+    }
+
+    const ratings = salonReviews
+      .map((review) => Number(review?.rating))
+      .filter((value) => Number.isFinite(value) && value > 0);
+    const average = ratings.length > 0
+      ? ratings.reduce((sum, value) => sum + value, 0) / ratings.length
+      : 0;
+
+    return {
+      averageLabel: average > 0 ? average.toFixed(1) : fallbackRatingLabel,
+      count: salonReviews.length,
+    };
+  }, [fallbackRatingLabel, fallbackReviewCount, salonReviews]);
+
+  const rating = reviewStats.averageLabel;
+  const reviewCount = reviewStats.count;
   const salonName = salon?.salon_name || 'Salon';
   const city = salon?.city || 'No city available';
   const address = salon?.address || 'Address not available';
@@ -305,8 +490,11 @@ export default function ManagerSalon() {
   );
 
   const ownerId = owner?.id;
+  const coverImageSource = coverImageDirty
+    ? generalInfo.cover_image
+    : (generalInfo.cover_image || salon?.cover_image || '');
   const coverImage = resolveMediaUrl(
-    salon?.galleries?.[0]?.image || owner?.user?.cover_image || owner?.image_profile || '',
+    coverImageSource || salon?.galleries?.[0]?.image || owner?.user?.cover_image || owner?.image_profile || '',
     DEFAULT_MEDIA_FALLBACK
   );
 
@@ -378,9 +566,12 @@ export default function ManagerSalon() {
       city: salon?.city || '',
       address: salon?.address || '',
       description: salon?.description || '',
+      cover_image: salon?.cover_image || '',
       latitude: salon?.latitude !== undefined && salon?.latitude !== null ? String(salon.latitude) : '',
       longitude: salon?.longitude !== undefined && salon?.longitude !== null ? String(salon.longitude) : '',
     });
+    setOpeningHoursDraft(buildOpeningHoursDraft(salon?.opening_hours || salon?.openingHours));
+    setCoverImageDirty(false);
     setGeneralInfoValidationError('');
     dispatch(clearSalonFeedback());
   }, [dispatch, salon?.id]);
@@ -388,6 +579,60 @@ export default function ManagerSalon() {
   const handleGeneralInfoChange = (field) => (event) => {
     const value = event.target.value;
     setGeneralInfo((prev) => ({ ...prev, [field]: value }));
+  };
+
+  const handleCoverImageChange = async (event) => {
+    const file = Array.from(event.target.files || []).find((item) => item.type.startsWith('image/'));
+    if (!file) return;
+
+    try {
+      const optimized = await optimizeImageFileToDataUrl(file, {
+        maxWidth: 1600,
+        maxHeight: 900,
+        quality: 0.82,
+      });
+
+      setGeneralInfo((prev) => ({
+        ...prev,
+        cover_image: optimized,
+      }));
+      setCoverImageDirty(true);
+      setGeneralInfoValidationError('');
+    } catch {
+      setGeneralInfoValidationError('Unable to process the selected cover image.');
+    }
+
+    event.target.value = '';
+  };
+
+  const handleOpeningHoursFieldChange = (day, field) => (event) => {
+    const value = event.target.value;
+    setOpeningHoursDraft((prev) => ({
+      ...prev,
+      [day]: {
+        ...(prev[day] || DEFAULT_OPENING_HOURS[day]),
+        [field]: value,
+      },
+    }));
+    setGeneralInfoValidationError('');
+  };
+
+  const toggleOpeningHoursClosed = (day) => {
+    setOpeningHoursDraft((prev) => {
+      const currentValue = prev[day] || DEFAULT_OPENING_HOURS[day];
+      const nextClosed = !Boolean(currentValue?.isClosed);
+
+      return {
+        ...prev,
+        [day]: {
+          open: currentValue?.open || DEFAULT_OPENING_HOURS[day].open,
+          close: currentValue?.close || DEFAULT_OPENING_HOURS[day].close,
+          isClosed: nextClosed,
+        },
+      };
+    });
+
+    setGeneralInfoValidationError('');
   };
 
   const updateSalonLocation = (nextLatitude, nextLongitude) => {
@@ -422,6 +667,7 @@ export default function ManagerSalon() {
       city: generalInfo.city.trim(),
       address: generalInfo.address.trim(),
       description: generalInfo.description.trim(),
+      cover_image: String(generalInfo.cover_image ?? '').trim() || null,
     };
 
     if (!payload.salon_name || !payload.city || !payload.address) {
@@ -439,6 +685,37 @@ export default function ManagerSalon() {
       return;
     }
 
+    const invalidHoursDays = [];
+    const openingHoursPayload = OPENING_HOUR_DAYS.reduce((accumulator, day) => {
+      const currentHours = openingHoursDraft[day] || DEFAULT_OPENING_HOURS[day];
+      if (!currentHours || currentHours.isClosed) {
+        return accumulator;
+      }
+
+      const open = normalizeTimeInput(currentHours.open);
+      const close = normalizeTimeInput(currentHours.close);
+
+      if (!open || !close) {
+        invalidHoursDays.push(day);
+        return accumulator;
+      }
+
+      accumulator.push({
+        day,
+        open_time: open,
+        close_time: close,
+      });
+
+      return accumulator;
+    }, []);
+
+    if (invalidHoursDays.length > 0) {
+      setGeneralInfoValidationError(
+        `Please set valid opening and closing times for: ${invalidHoursDays.join(', ')}.`
+      );
+      return;
+    }
+
     const currentLatitude = toNumber(salon?.latitude);
     const currentLongitude = toNumber(salon?.longitude);
 
@@ -449,6 +726,8 @@ export default function ManagerSalon() {
       payload.latitude = parsedLatitude;
       payload.longitude = parsedLongitude;
     }
+
+    payload.opening_hours = openingHoursPayload;
 
     setGeneralInfoValidationError('');
     dispatch(clearSalonFeedback());
@@ -915,6 +1194,105 @@ export default function ManagerSalon() {
               </label>
 
               <div className="space-y-3">
+                <label className="block text-sm font-semibold text-on-surface">Salon Cover Image</label>
+                <p className="text-xs text-slate-500">
+                  This image appears as the main header on your salon pages.
+                </p>
+
+                <input
+                  ref={coverImageInputRef}
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={handleCoverImageChange}
+                />
+
+                <div className="rounded-xl border border-slate-200 bg-slate-50/40 p-3 sm:p-4">
+                  <div className="overflow-hidden rounded-xl border border-slate-100 bg-white">
+                    <img
+                      src={coverImage}
+                      alt={`${salonName} cover`}
+                      className="h-44 w-full object-cover"
+                      referrerPolicy="no-referrer"
+                    />
+                  </div>
+
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => coverImageInputRef.current?.click()}
+                      className="px-3 py-2 text-xs font-bold rounded-lg border border-slate-200 bg-white text-on-surface hover:bg-slate-100 transition-colors"
+                    >
+                      {generalInfo.cover_image ? 'Change Cover' : 'Upload Cover'}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setGeneralInfo((prev) => ({ ...prev, cover_image: '' }));
+                        setCoverImageDirty(true);
+                        setGeneralInfoValidationError('');
+                      }}
+                      className="px-3 py-2 text-xs font-bold rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 transition-colors"
+                    >
+                      Remove Cover
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-3">
+                <label className="block text-sm font-semibold text-on-surface">Opening Hours</label>
+                <p className="text-xs text-slate-500">
+                  Set weekly schedule for this salon. Closed days will be unavailable for booking.
+                </p>
+
+                <div className="rounded-xl border border-slate-200 divide-y divide-slate-100 overflow-hidden">
+                  {OPENING_HOUR_DAYS.map((day) => {
+                    const dayHours = openingHoursDraft[day] || DEFAULT_OPENING_HOURS[day];
+                    const isClosedDay = Boolean(dayHours?.isClosed);
+
+                    return (
+                      <div key={day} className="p-3 sm:p-4 flex flex-col lg:flex-row lg:items-center gap-3 lg:gap-4">
+                        <div className="flex items-center justify-between lg:w-48 shrink-0">
+                          <p className="text-sm font-semibold text-on-surface">{day}</p>
+                          <button
+                            type="button"
+                            onClick={() => toggleOpeningHoursClosed(day)}
+                            className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition-colors ${
+                              isClosedDay
+                                ? 'bg-slate-200 text-slate-600 hover:bg-slate-300'
+                                : 'bg-green-100 text-green-700 hover:bg-green-200'
+                            }`}
+                          >
+                            {isClosedDay ? 'Closed' : 'Open'}
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto_1fr] gap-2 items-center flex-1">
+                          <input
+                            type="time"
+                            value={dayHours?.open || ''}
+                            onChange={handleOpeningHoursFieldChange(day, 'open')}
+                            disabled={isClosedDay}
+                            className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 disabled:bg-slate-100 disabled:text-slate-400"
+                          />
+                          <span className="text-xs font-semibold text-slate-400 text-center">to</span>
+                          <input
+                            type="time"
+                            value={dayHours?.close || ''}
+                            onChange={handleOpeningHoursFieldChange(day, 'close')}
+                            disabled={isClosedDay}
+                            className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 disabled:bg-slate-100 disabled:text-slate-400"
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="space-y-3">
                 <label className="block text-sm font-semibold text-on-surface">Salon Location</label>
                 <p className="text-xs text-slate-500">
                   Click on the map or drag the pin to choose the exact salon location.
@@ -950,7 +1328,7 @@ export default function ManagerSalon() {
                   <input
                     type="number"
                 
-                    value={generalInfo.longitude}x
+                    value={generalInfo.longitude}
                     onChange={(event) => {
                       const nextValue = event.target.value;
                       setGeneralInfo((prev) => ({ ...prev, longitude: nextValue }));
@@ -1379,6 +1757,41 @@ export default function ManagerSalon() {
           <section className="bg-white rounded-xl border border-slate-100 p-6 shadow-level-1">
             <h2 className="font-display text-xl font-bold text-on-surface mb-2">About this salon</h2>
             <p className="text-slate-600 leading-relaxed">{description}</p>
+          </section>
+
+          <section id="reviews-manager" className="bg-white rounded-xl border border-slate-100 shadow-level-1 p-6">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-5">
+              <div>
+                <h2 className="font-display text-xl font-bold text-on-surface">Client Reviews</h2>
+                <p className="text-xs text-slate-500 mt-1">
+                  {reviewCount} review(s) | Average rating {rating}
+                </p>
+              </div>
+              <div className="inline-flex items-center gap-2 rounded-full bg-amber-50 px-3 py-1.5 text-amber-700">
+                <Star size={14} className="fill-amber-400 text-amber-400" />
+                <span className="text-sm font-bold">{rating}</span>
+              </div>
+            </div>
+
+            {reviewsLoading ? (
+              <p className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm font-semibold text-slate-500">
+                Loading reviews...
+              </p>
+            ) : salonReviews.length === 0 ? (
+              <p className="rounded-xl border border-dashed border-slate-200 bg-slate-50 px-4 py-4 text-sm font-semibold text-slate-500">
+                No reviews yet for this salon.
+              </p>
+            ) : (
+              <div className="space-y-4">
+                {salonReviews.map((review) => (
+                  <ManagerSalonReviewCard key={review?.id ?? `${review?.created_at ?? "review"}`} review={review} />
+                ))}
+              </div>
+            )}
+
+            {reviewsError && !reviewsLoading && (
+              <p className="mt-3 text-xs font-semibold text-red-700">{reviewsError}</p>
+            )}
           </section>
         </div>
       </main>

@@ -126,7 +126,7 @@ export default function Dashboard() {
         ? salon.services.length
         : parseCount(salon?.services_count ?? salon?.servicesCount);
       const barberCount = parseCount(salon?.barbers_count ?? salon?.barbersCount ?? salon?.staff_count ?? salon?.staffCount);
-      const image = resolveMediaUrl(salon?.galleries?.[0]?.image || ownerCover, DEFAULT_MEDIA_FALLBACK);
+      const image = resolveMediaUrl(salon?.cover_image || salon?.galleries?.[0]?.image || ownerCover, DEFAULT_MEDIA_FALLBACK);
       const status = Boolean(
         salon?.is_open_for_business ??
           salon?.isOpenForBusiness ??
@@ -159,7 +159,8 @@ export default function Dashboard() {
       .map((item, index) => {
         const statusKey = normalizeStatus(item?.status);
         const clientName = String(item?.client?.name ?? item?.counterpart?.name ?? '').trim() || 'Client';
-        const clientMeta = String(item?.client?.email ?? item?.client?.phone ?? '').trim() || 'Reservation client';
+        const clientPhone = String(item?.client?.phone ?? item?.counterpart?.phone ?? '').trim();
+        const clientMeta = String(item?.client?.email ?? item?.counterpart?.email ?? '').trim() || 'Reservation client';
         const serviceName =
           String(item?.target_name ?? item?.service?.name ?? item?.pack?.name ?? '').trim() || 'Reservation';
         const durationValue = Number(item?.service?.duration);
@@ -171,6 +172,7 @@ export default function Dashboard() {
           client: {
             name: clientName,
             type: clientMeta,
+            phone: clientPhone,
             initials: getInitials(clientName),
           },
           location: String(item?.salon?.name ?? '').trim() || 'Salon',
@@ -417,4 +419,3 @@ export default function Dashboard() {
     </motion.div>
   );
 }
-

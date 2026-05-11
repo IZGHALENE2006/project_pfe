@@ -112,6 +112,9 @@ export default function BarberChoix() {
             city: salonProfile.city,
             address: salonProfile.address,
             description: salonProfile.description || "",
+            cover_image: isSupportedImageValue(salonProfile.coverImage)
+              ? salonProfile.coverImage
+              : null,
             latitude,
             longitude,
             is_open: salonProfile.openForBusiness,
@@ -342,6 +345,10 @@ export default function BarberChoix() {
                       <p>
                         <span className="font-semibold">Profile Image:</span>{" "}
                         {isSupportedImageValue(salonProfile.profilePhoto) ? "Added" : "Not added"}
+                      </p>
+                      <p>
+                        <span className="font-semibold">Salon Cover:</span>{" "}
+                        {isSupportedImageValue(salonProfile.coverImage) ? "Added" : "Not added"}
                       </p>
                       <p>
                         <span className="font-semibold">Gallery:</span> {salonProfile.gallery.length} photos

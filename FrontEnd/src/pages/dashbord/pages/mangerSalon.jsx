@@ -37,7 +37,10 @@ export default function MangerSalon() {
       const hasRating = Number.isFinite(rawRating) && rawRating > 0;
 
       const galleryImage = Array.isArray(salon?.galleries) ? salon.galleries[0]?.image : '';
-      const image = resolveMediaUrl(galleryImage || owner?.image_profile || owner?.user?.avatar || '', DEFAULT_MEDIA_FALLBACK);
+      const image = resolveMediaUrl(
+        salon?.cover_image || galleryImage || owner?.image_profile || owner?.user?.avatar || '',
+        DEFAULT_MEDIA_FALLBACK
+      );
 
       const barbers = Array.isArray(salon?.barbers)
         ? salon.barbers.length

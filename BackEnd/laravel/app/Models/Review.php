@@ -12,6 +12,11 @@ class Review extends Model
         'target_id',
         'rating',
         'comment',
+        'photo',
+    ];
+
+    protected $casts = [
+        'rating' => 'integer',
     ];
 
     public function client()

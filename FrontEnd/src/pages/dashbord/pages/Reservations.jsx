@@ -16,6 +16,7 @@ import { useDispatch, useSelector } from "react-redux";
 import { useNavigate } from "react-router-dom";
 import { fetchMyReservations, updateReservationStatus } from "../../../slices/resirvationslice";
 import { normalizeRole } from "../../../utils/dashboardPath";
+import { resolveMediaUrl } from "../../../utils/mediaUrl";
 import { cn } from "../lib/utils";
 
 const STATUS_STYLES = {
@@ -45,25 +46,27 @@ const VIEW_CONFIG = {
     title: "My Reservations",
     subtitle: "Track all reservations you have booked.",
     actionLabel: "Book Now",
-    counterpartHeader: "Salon",
+    counterpartHeader: "Provider",
     insightTitle: "Client Insight",
     insightText: "You can always review your reservation status here before going to the salon.",
   },
   freelancer: {
     title: "Incoming Reservations",
-    subtitle: "Reservations are currently linked to salon services and packs.",
-    actionLabel: "Explore",
-    counterpartHeader: "Counterpart",
+    subtitle: "Manage reservations sent by clients to your freelancer profile.",
+    actionLabel: "My Profile",
+    counterpartHeader: "Client",
     insightTitle: "Freelancer Insight",
-    insightText: "Freelancer-targeted reservations can be added later as a separate booking flow.",
+    insightText: "Respond quickly to pending requests to improve trust and keep your calendar organized.",
   },
 };
 
-const OWNER_ACTIONS = [
+const MANAGER_ACTIONS = [
   { value: "accepted", label: "Accept", className: "bg-green-600 hover:bg-green-700 text-white" },
   { value: "cancelled", label: "Cancel", className: "bg-red-600 hover:bg-red-700 text-white" },
   { value: "completed", label: "Complete", className: "bg-slate-700 hover:bg-slate-800 text-white" },
 ];
+
+const CLIENT_CANCELLABLE_STATUSES = ["pending", "accepted"];
 
 const normalizeStatus = (value) => {
   const normalized = String(value ?? "").trim().toLowerCase();
@@ -80,9 +83,8 @@ const getInitials = (name) => {
     .split(/\s+/)
     .filter(Boolean);
 
-  if (parts.length === 0) return "NA";
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return `${parts[0][0] ?? ""}${parts[1][0] ?? ""}`.toUpperCase();
+  if (parts.length === 0) return "N";
+  return (parts[0][0] ?? "N").toUpperCase();
 };
 
 const formatDateTime = (date, time) => {
@@ -119,7 +121,9 @@ export default function Reservations() {
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const role = normalizeRole(useSelector((state) => state.auth.user?.role));
+  const isManagerRole = role === "owner" || role === "freelancer";
   const config = VIEW_CONFIG[role] || VIEW_CONFIG.client;
+  const providerColumnLabel = role === "client" ? "Salon Name" : "Provider";
   const [selectedReservationId, setSelectedReservationId] = useState(null);
 
   const {
@@ -139,13 +143,38 @@ export default function Reservations() {
       const statusKey = normalizeStatus(item?.status);
       const dateTime = formatDateTime(item?.date, item?.time);
       const targetType = String(item?.target_type ?? "service").toLowerCase();
+      const isFreelancerReservation = targetType === "freelancer";
 
-      const counterpartName = String(item?.counterpart?.name ?? "").trim() || (role === "owner" ? "Client" : "Salon Owner");
+      const counterpartName =
+        String(item?.counterpart?.name ?? "").trim() ||
+        ((role === "owner" || role === "freelancer")
+          ? "Client"
+          : (isFreelancerReservation ? "Freelancer" : "Salon Owner"));
       const counterpartEmail = String(item?.counterpart?.email ?? "").trim();
       const counterpartPhone = String(item?.counterpart?.phone ?? "").trim();
-      const counterpartMeta =
-        counterpartEmail ||
-        (role === "owner" ? "Client reservation" : "Owner contact");
+      const counterpartAvatar = resolveMediaUrl(String(item?.counterpart?.avatar ?? "").trim(), "");
+      const counterpartMeta = isManagerRole
+        ? (counterpartEmail || counterpartPhone || "")
+        : (
+            counterpartEmail ||
+            (isFreelancerReservation ? "Freelancer contact" : "Owner contact")
+          );
+      const counterpartTableMeta =
+        role === "client"
+          ? ""
+          : (isManagerRole ? "" : counterpartMeta);
+      const salonName = String(item?.salon?.name ?? "").trim();
+      const providerName = isFreelancerReservation
+        ? (salonName || String(item?.freelancer?.name ?? item?.target_name ?? "Freelancer").trim() || "Freelancer")
+        : (salonName || "Salon");
+      const detail =
+        targetType === "pack"
+          ? "Package reservation"
+          : (targetType === "freelancer" ? "Freelancer reservation" : "Service reservation");
+      const serviceLabel =
+        targetType === "freelancer"
+          ? "Freelancer appointment"
+          : (String(item?.target_name ?? "Reservation").trim() || "Reservation");
 
       return {
         id: item?.id ?? `${counterpartName}-${item?.date ?? "date"}-${item?.time ?? "time"}`,
@@ -155,17 +184,20 @@ export default function Reservations() {
         counterpart: {
           name: counterpartName,
           meta: counterpartMeta,
+          tableMeta: counterpartTableMeta,
+          email: counterpartEmail,
           phone: counterpartPhone,
+          avatar: counterpartAvatar,
           initials: getInitials(counterpartName),
         },
-        salon: String(item?.salon?.name ?? "Salon").trim() || "Salon",
-        service: String(item?.target_name ?? "Reservation").trim() || "Reservation",
-        detail: targetType === "pack" ? "Package reservation" : "Service reservation",
+        salon: providerName,
+        service: serviceLabel,
+        detail,
         date: dateTime.dateLabel,
         time: dateTime.timeLabel,
       };
     });
-  }, [reservations, role]);
+  }, [isManagerRole, reservations, role]);
 
   const selectedRow = useMemo(() => {
     if (selectedReservationId === null || selectedReservationId === undefined) {
@@ -201,6 +233,11 @@ export default function Reservations() {
       return;
     }
 
+    if (role === "freelancer") {
+      navigate("/my-profile/profile");
+      return;
+    }
+
     navigate("/Find");
   };
 
@@ -213,7 +250,7 @@ export default function Reservations() {
   };
 
   const handleOwnerStatusUpdate = async (nextStatus) => {
-    if (role !== "owner" || !selectedRow?.id) {
+    if (!["owner", "freelancer"].includes(role) || !selectedRow?.id) {
       return;
     }
 
@@ -221,6 +258,27 @@ export default function Reservations() {
       updateReservationStatus({
         reservationId: selectedRow.id,
         status: nextStatus,
+      })
+    );
+
+    if (updateReservationStatus.fulfilled.match(action)) {
+      dispatch(fetchMyReservations({ skipToast: true }));
+    }
+  };
+
+  const handleClientCancellation = async () => {
+    if (role !== "client" || !selectedRow?.id) {
+      return;
+    }
+
+    if (!CLIENT_CANCELLABLE_STATUSES.includes(selectedRow.statusKey)) {
+      return;
+    }
+
+    const action = await dispatch(
+      updateReservationStatus({
+        reservationId: selectedRow.id,
+        status: "cancelled",
       })
     );
 
@@ -288,52 +346,23 @@ export default function Reservations() {
             <p className="text-xs text-slate-500 mt-1">
               {role === "owner"
                 ? "Reservations created for your salon services will appear here."
-                : "Your booked reservations will appear here as soon as you reserve a slot."}
+                : role === "freelancer"
+                  ? "Reservations sent to your freelancer profile will appear here."
+                  : "Your booked reservations will appear here as soon as you reserve a slot."}
             </p>
             {listError && <p className="text-xs text-red-600 mt-2">{listError}</p>}
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left">
-              <thead>
-                <tr className="bg-slate-50 border-b border-slate-100">
-                  <th className="px-6 py-4 text-[10px] font-bold text-slate-400 uppercase tracking-widest">{config.counterpartHeader}</th>
-                  <th className="px-6 py-4 text-[10px] font-bold text-slate-400 uppercase tracking-widest">Salon</th>
-                  <th className="px-6 py-4 text-[10px] font-bold text-slate-400 uppercase tracking-widest">Service</th>
-                  <th className="px-6 py-4 text-[10px] font-bold text-slate-400 uppercase tracking-widest">Date / Time</th>
-                  <th className="px-6 py-4 text-[10px] font-bold text-slate-400 uppercase tracking-widest">Status</th>
-                  <th className="px-6 py-4 text-[10px] font-bold text-slate-400 uppercase tracking-widest text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
+          <>
+            {role === "client" && (
+              <div className="md:hidden divide-y divide-slate-100">
                 {rows.map((row) => (
-                  <tr key={row.id} className="hover:bg-slate-50/50 transition-colors group border-b border-slate-50">
-                    <td className="px-6 py-4">
-                      <div className="flex items-center gap-3">
-                        <div className="w-10 h-10 bg-primary/10 rounded-full flex items-center justify-center font-bold text-primary text-sm">
-                          {row.counterpart.initials}
-                        </div>
-                        <div>
-                          <p className="font-bold text-sm text-on-surface">{row.counterpart.name}</p>
-                          <p className="text-[11px] font-medium text-slate-400 uppercase tracking-widest">{row.counterpart.meta}</p>
-                          {role === "owner" && row.counterpart.phone && (
-                            <p className="text-[11px] font-medium text-slate-500 mt-0.5">Phone: {row.counterpart.phone}</p>
-                          )}
-                        </div>
+                  <div key={row.id} className="px-5 py-4 space-y-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">{providerColumnLabel}</p>
+                        <p className="text-sm font-bold text-on-surface mt-1">{row.salon}</p>
                       </div>
-                    </td>
-                    <td className="px-6 py-4">
-                      <p className="text-sm font-medium text-slate-700">{row.salon}</p>
-                    </td>
-                    <td className="px-6 py-4">
-                      <p className="text-sm text-on-surface font-semibold">{row.service}</p>
-                      <p className="text-xs text-slate-400 font-medium">{row.detail}</p>
-                    </td>
-                    <td className="px-6 py-4">
-                      <p className="text-sm font-bold text-on-surface">{row.date}</p>
-                      <p className="text-xs text-slate-400 font-medium">{row.time}</p>
-                    </td>
-                    <td className="px-6 py-4">
                       <span
                         className={cn(
                           "inline-flex items-center px-3 py-1 rounded-full text-[11px] font-bold uppercase tracking-wider shadow-sm",
@@ -342,21 +371,102 @@ export default function Reservations() {
                       >
                         {row.statusLabel}
                       </span>
-                    </td>
-                    <td className="px-6 py-4 text-right">
-                      <button
-                        type="button"
-                        onClick={() => handleViewReservation(row.id)}
-                        className="px-3 py-1.5 rounded-lg text-xs font-bold text-primary bg-primary/10 hover:bg-primary/20 transition-colors"
-                      >
-                        View
-                      </button>
-                    </td>
-                  </tr>
+                    </div>
+                    <div>
+                      <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Reservation</p>
+                      <p className="text-sm font-semibold text-on-surface mt-1">{row.service}</p>
+                      <p className="text-xs text-slate-500">{row.detail}</p>
+                    </div>
+                    <div>
+                      <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Date / Time</p>
+                      <p className="text-sm font-bold text-on-surface mt-1">{row.date}</p>
+                      <p className="text-xs text-slate-500">{row.time}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleViewReservation(row.id)}
+                      className="w-full px-3 py-2 rounded-lg text-xs font-bold text-primary bg-primary/10 hover:bg-primary/20 transition-colors"
+                    >
+                      View
+                    </button>
+                  </div>
                 ))}
-              </tbody>
-            </table>
-          </div>
+              </div>
+            )}
+
+            <div className={cn("overflow-x-auto", role === "client" ? "hidden md:block" : "")}>
+              <table className="w-full text-left">
+                <thead>
+                  <tr className="bg-slate-50 border-b border-slate-100">
+                    <th className="px-6 py-4 text-[10px] font-bold text-slate-400 uppercase tracking-widest">{config.counterpartHeader}</th>
+                    <th className="px-6 py-4 text-[10px] font-bold text-slate-400 uppercase tracking-widest">{providerColumnLabel}</th>
+                    <th className="px-6 py-4 text-[10px] font-bold text-slate-400 uppercase tracking-widest">Service</th>
+                    <th className="px-6 py-4 text-[10px] font-bold text-slate-400 uppercase tracking-widest">Date / Time</th>
+                    <th className="px-6 py-4 text-[10px] font-bold text-slate-400 uppercase tracking-widest">Status</th>
+                    <th className="px-6 py-4 text-[10px] font-bold text-slate-400 uppercase tracking-widest text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {rows.map((row) => (
+                    <tr key={row.id} className="hover:bg-slate-50/50 transition-colors group border-b border-slate-50">
+                      <td className="px-6 py-4">
+                        <div className="flex items-center gap-3">
+                          <div className="w-10 h-10 bg-primary/10 rounded-full flex items-center justify-center font-bold text-primary text-sm">
+                            {row.counterpart.avatar ? (
+                              <img
+                                src={row.counterpart.avatar}
+                                alt={row.counterpart.name}
+                                className="w-full h-full rounded-full object-cover"
+                                loading="lazy"
+                              />
+                            ) : (
+                              row.counterpart.initials
+                            )}
+                          </div>
+                          <div>
+                            <p className="font-bold text-sm text-on-surface">{row.counterpart.name}</p>
+                            {row.counterpart.tableMeta && (
+                              <p className="text-[11px] font-medium text-slate-400 uppercase tracking-widest">{row.counterpart.tableMeta}</p>
+                            )}
+                          </div>
+                        </div>
+                      </td>
+                      <td className="px-6 py-4">
+                        <p className="text-sm font-medium text-slate-700">{row.salon}</p>
+                      </td>
+                      <td className="px-6 py-4">
+                        <p className="text-sm text-on-surface font-semibold">{row.service}</p>
+                        <p className="text-xs text-slate-400 font-medium">{row.detail}</p>
+                      </td>
+                      <td className="px-6 py-4">
+                        <p className="text-sm font-bold text-on-surface">{row.date}</p>
+                        <p className="text-xs text-slate-400 font-medium">{row.time}</p>
+                      </td>
+                      <td className="px-6 py-4">
+                        <span
+                          className={cn(
+                            "inline-flex items-center px-3 py-1 rounded-full text-[11px] font-bold uppercase tracking-wider shadow-sm",
+                            STATUS_STYLES[row.statusKey] || "bg-slate-100 text-slate-700"
+                          )}
+                        >
+                          {row.statusLabel}
+                        </span>
+                      </td>
+                      <td className="px-6 py-4 text-right">
+                        <button
+                          type="button"
+                          onClick={() => handleViewReservation(row.id)}
+                          className="px-3 py-1.5 rounded-lg text-xs font-bold text-primary bg-primary/10 hover:bg-primary/20 transition-colors"
+                        >
+                          View
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
 
         <div className="px-6 py-4 border-t border-slate-50 flex items-center justify-between bg-slate-50/30">
@@ -428,21 +538,57 @@ export default function Reservations() {
             </div>
 
             <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
-              <div className="rounded-xl border border-slate-100 bg-slate-50 px-3 py-2">
-                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">{config.counterpartHeader}</p>
-                <p className="font-semibold text-on-surface mt-1">{selectedRow.counterpart.name}</p>
-                <p className="text-xs text-slate-500">{selectedRow.counterpart.meta}</p>
-                {role === "owner" && selectedRow.counterpart.phone && (
-                  <p className="text-xs text-slate-500 mt-1">Phone: {selectedRow.counterpart.phone}</p>
+              <div
+                className={cn(
+                  "rounded-2xl border px-4 py-3 sm:col-span-2",
+                  role === "client"
+                    ? "border-blue-100 bg-gradient-to-br from-blue-50 via-indigo-50 to-cyan-50"
+                    : "border-emerald-100 bg-gradient-to-br from-emerald-50 via-cyan-50 to-teal-50"
                 )}
+              >
+                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">{config.counterpartHeader}</p>
+                <div className="mt-2 flex items-center gap-3">
+                  <div className="w-14 h-14 rounded-2xl bg-white/85 border border-white/80 shadow-sm overflow-hidden flex items-center justify-center text-primary font-bold text-sm">
+                    {selectedRow.counterpart.avatar ? (
+                      <img
+                        src={selectedRow.counterpart.avatar}
+                        alt={selectedRow.counterpart.name}
+                        className="w-full h-full object-cover"
+                        loading="lazy"
+                      />
+                    ) : (
+                      selectedRow.counterpart.initials
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <p className="font-bold text-on-surface truncate">{selectedRow.counterpart.name}</p>
+                    {isManagerRole ? (
+                      <div className="mt-1 space-y-1">
+                        {(selectedRow.counterpart.email || selectedRow.counterpart.phone) ? (
+                          <p className="text-xs text-slate-600 break-all">
+                            {selectedRow.counterpart.email ? `Email: ${selectedRow.counterpart.email}` : ""}
+                            {selectedRow.counterpart.email && selectedRow.counterpart.phone ? " | " : ""}
+                            {selectedRow.counterpart.phone ? `Phone: ${selectedRow.counterpart.phone}` : ""}
+                          </p>
+                        ) : (
+                          <p className="text-xs text-slate-600">No contact details</p>
+                        )}
+                      </div>
+                    ) : (
+                      <p className="text-xs text-slate-600 break-all">{selectedRow.counterpart.meta || "No contact details"}</p>
+                    )}
+                  </div>
+                </div>
               </div>
-              <div className="rounded-xl border border-slate-100 bg-slate-50 px-3 py-2">
-                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Salon</p>
+              <div className="rounded-xl border border-indigo-100 bg-indigo-50/70 px-3 py-2">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-indigo-500">{providerColumnLabel}</p>
                 <p className="font-semibold text-on-surface mt-1">{selectedRow.salon}</p>
-                <p className="text-xs text-slate-500">{selectedRow.raw?.salon?.city || "N/A"}</p>
+                <p className="text-xs text-indigo-700/80">
+                  {selectedRow.raw?.salon?.city || selectedRow.raw?.freelancer?.city || "N/A"}
+                </p>
               </div>
               <div className="rounded-xl border border-slate-100 bg-slate-50 px-3 py-2">
-                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Service / Pack</p>
+                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Reservation Type</p>
                 <p className="font-semibold text-on-surface mt-1">{selectedRow.service}</p>
                 <p className="text-xs text-slate-500">{selectedRow.detail}</p>
               </div>
@@ -467,11 +613,11 @@ export default function Reservations() {
               )}
             </div>
 
-            {role === "owner" && (
+            {["owner", "freelancer"].includes(role) && (
               <div className="mt-5">
                 <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">Actions</p>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  {OWNER_ACTIONS.map((action) => (
+                  {MANAGER_ACTIONS.map((action) => (
                     <button
                       key={action.value}
                       type="button"
@@ -489,6 +635,31 @@ export default function Reservations() {
                     </button>
                   ))}
                 </div>
+                {statusUpdateError && (
+                  <p className="mt-2 text-xs text-red-600 font-semibold">{statusUpdateError}</p>
+                )}
+              </div>
+            )}
+
+            {role === "client" && (
+              <div className="mt-5">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">Actions</p>
+                <button
+                  type="button"
+                  disabled={
+                    String(updatingStatusId ?? "") === String(selectedRow.id) ||
+                    !CLIENT_CANCELLABLE_STATUSES.includes(selectedRow.statusKey)
+                  }
+                  onClick={handleClientCancellation}
+                  className="px-3 py-2 rounded-lg text-xs font-bold transition-colors bg-red-600 hover:bg-red-700 text-white disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  Cancel Reservation
+                </button>
+                {!CLIENT_CANCELLABLE_STATUSES.includes(selectedRow.statusKey) && (
+                  <p className="mt-2 text-xs text-slate-500 font-semibold">
+                    This reservation can no longer be cancelled.
+                  </p>
+                )}
                 {statusUpdateError && (
                   <p className="mt-2 text-xs text-red-600 font-semibold">{statusUpdateError}</p>
                 )}

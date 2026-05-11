@@ -37,6 +37,7 @@ const createInitialSalonProfile = () => ({
   ownerAbout: "",
   description: "",
   profilePhoto: "",
+  coverImage: "",
   openForBusiness: true,
   openingHours: createOpeningHours(),
   gallery: [

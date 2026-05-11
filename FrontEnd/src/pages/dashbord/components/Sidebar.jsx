@@ -1,4 +1,4 @@
-import { NavLink } from 'react-router-dom';
+import { NavLink, useNavigate } from 'react-router-dom';
 import {
   CalendarCheck,
   HelpCircle,
@@ -47,11 +47,11 @@ export default function Sidebar() {
   const roleLabel = ROLE_LABELS[role];
   const navItems = NAV_BY_ROLE[role];
   const primaryAction = ACTION_BY_ROLE[role];
-
+  const nav = useNavigate();
   return (
     <aside className="fixed left-0 top-0 bottom-0 w-64 bg-white border-r border-slate-200 flex flex-col py-6 z-50">
       <div className="px-6 mb-8">
-        <h1 className="text-2xl font-black text-primary tracking-tight font-display">TrimTime</h1>
+        <h1 className="text-2xl font-black text-primary tracking-tight font-display cursor-pointer" onClick={()=>nav('/')}>TrimTime</h1>
         <p className="text-[10px] font-bold text-slate-400 uppercase tracking-[0.2em] mt-1">{roleLabel} Dashboard</p>
       </div>
 

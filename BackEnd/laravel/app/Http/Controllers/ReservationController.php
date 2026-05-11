@@ -3,12 +3,14 @@
 namespace App\Http\Controllers;
 
 use App\Models\Pack;
+use App\Models\Freelancer;
 use App\Models\Owner;
 use App\Models\Reservation;
 use App\Models\Salon;
 use App\Models\Service;
 use App\Notifications\ClientReservationStatusUpdatedNotification;
 use App\Notifications\OwnerReservationCreatedNotification;
+use App\Notifications\ProviderReservationCancelledNotification;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -17,6 +19,13 @@ use Illuminate\Validation\Rule;
 
 class ReservationController extends Controller
 {
+    private const FREELANCER_TARGET_OFFSET = 1000000000;
+
+    /**
+     * @var array<int, Freelancer|null>
+     */
+    private array $freelancerCache = [];
+
     public function myReservations(Request $request): JsonResponse
     {
         $user = $request->user();
@@ -24,6 +33,7 @@ class ReservationController extends Controller
 
         $reservations = match ($role) {
             'owner' => $this->getOwnerReservations((int) $user?->id),
+            'freelancer' => $this->getFreelancerReservations((int) $user?->id),
             'client' => $this->getClientReservations((int) $user?->id),
             default => collect(),
         };
@@ -38,13 +48,13 @@ class ReservationController extends Controller
         $user = $request->user();
         $role = strtolower(trim((string) ($user?->role ?? '')));
 
-        if ($role !== 'owner') {
+        if (! in_array($role, ['owner', 'freelancer', 'client'], true)) {
             return response()->json([
-                'message' => 'Only owners can update reservation status.',
+                'message' => 'Only owners, freelancers, and clients can update reservation status.',
             ], 403);
         }
 
-        if (! $this->ownerCanManageReservation((int) $user?->id, $reservation)) {
+        if (! $this->userCanManageReservation($role, (int) $user?->id, $reservation)) {
             return response()->json([
                 'message' => 'You are not authorized to update this reservation.',
             ], 403);
@@ -54,23 +64,57 @@ class ReservationController extends Controller
             'status' => ['required', Rule::in(['accepted', 'cancelled', 'completed'])],
         ]);
 
+        if ($role === 'client') {
+            if ($validated['status'] !== 'cancelled') {
+                return response()->json([
+                    'message' => 'Clients can only cancel their reservations.',
+                ], 422);
+            }
+
+            $currentStatus = strtolower(trim((string) ($reservation->status ?? 'pending')));
+            if (! in_array($currentStatus, ['pending', 'accepted'], true)) {
+                return response()->json([
+                    'message' => 'Only pending or confirmed reservations can be cancelled.',
+                ], 422);
+            }
+        }
+
         $reservation->status = $validated['status'];
         $reservation->save();
 
         $freshReservation = $this->reservationsBaseQuery()
             ->where('id', $reservation->id)
             ->first() ?? $reservation->fresh();
-        $reservationResource = $this->toReservationResource($freshReservation, 'owner');
+        $reservationResource = $this->toReservationResource($freshReservation, $role);
+        $providerName = data_get($reservationResource, 'salon.name')
+            ?? data_get($reservationResource, 'freelancer.name')
+            ?? 'Freelancer';
 
-        if ($freshReservation?->client) {
+        if ($role !== 'client' && $freshReservation?->client) {
             $freshReservation->client->notify(new ClientReservationStatusUpdatedNotification([
                 'reservation_id' => $freshReservation->id,
                 'status' => $reservationResource['status'] ?? $validated['status'],
-                'salon_name' => $reservationResource['salon']['name'] ?? 'Salon',
+                'salon_name' => $providerName,
                 'target_name' => $reservationResource['target_name'] ?? 'Reservation',
                 'date' => $reservationResource['date'] ?? '',
                 'time' => $reservationResource['time'] ?? '',
             ]));
+        }
+
+        if ($role === 'client' && ($reservationResource['status'] ?? $validated['status']) === 'cancelled') {
+            $providerUser = $this->resolveProviderUser($freshReservation);
+            $clientUser = $freshReservation?->client;
+            if ($providerUser && $clientUser && (int) $providerUser->id !== (int) $clientUser->id) {
+                $providerUser->notify(new ProviderReservationCancelledNotification([
+                    'reservation_id' => $freshReservation->id,
+                    'status' => 'cancelled',
+                    'provider_name' => $providerName,
+                    'target_name' => $reservationResource['target_name'] ?? 'Reservation',
+                    'client_name' => $clientUser->name ?? 'Client',
+                    'date' => $reservationResource['date'] ?? '',
+                    'time' => $reservationResource['time'] ?? '',
+                ]));
+            }
         }
 
         return response()->json([
@@ -198,6 +242,82 @@ class ReservationController extends Controller
         ], 201);
     }
 
+    public function storeFreelancer(Request $request, Freelancer $freelancer): JsonResponse
+    {
+        $validated = $request->validate([
+            'date' => ['required', 'date'],
+            'time' => ['nullable', 'date_format:H:i'],
+        ]);
+
+        $timezone = config('app.salon_business_timezone', 'Africa/Casablanca');
+        $reservationAt = array_key_exists('time', $validated) && $validated['time']
+            ? Carbon::createFromFormat(
+                'Y-m-d H:i',
+                Carbon::parse($validated['date'], $timezone)->format('Y-m-d').' '.$validated['time'],
+                $timezone
+            )->seconds(0)
+            : Carbon::parse($validated['date'], $timezone)->seconds(0);
+
+        $reservationDate = $reservationAt->format('Y-m-d');
+        $reservationTime = $reservationAt->format('H:i:s');
+
+        if ($reservationAt->lt(Carbon::now($timezone))) {
+            return response()->json([
+                'message' => 'Reservation date/time must be in the future.',
+            ], 422);
+        }
+
+        $encodedFreelancerTargetId = $this->encodeFreelancerTargetId((int) $freelancer->id);
+
+        $isSlotTaken = Reservation::query()
+            ->where('target_type', 'pack')
+            ->where('target_id', $encodedFreelancerTargetId)
+            ->whereDate('date', $reservationDate)
+            ->where('time', $reservationTime)
+            ->whereIn('status', ['pending', 'accepted'])
+            ->exists();
+
+        if ($isSlotTaken) {
+            return response()->json([
+                'message' => 'This slot is already reserved. Please choose another time.',
+            ], 422);
+        }
+
+        $reservation = Reservation::query()->create([
+            'client_id' => (int) $request->user()->id,
+            'target_type' => 'pack',
+            'target_id' => $encodedFreelancerTargetId,
+            'date' => $reservationDate,
+            'time' => $reservationTime,
+            'status' => 'pending',
+        ]);
+
+        $freelancer->loadMissing('user:id,name,email,phone');
+        $freelancerUser = $freelancer->user;
+        $clientUser = $request->user();
+        if ($freelancerUser && $clientUser && (int) $freelancerUser->id !== (int) $clientUser->id) {
+            $freelancerDisplayName = trim((string) ($freelancerUser->name ?? 'Freelancer')) ?: 'Freelancer';
+            $freelancerUser->notify(new OwnerReservationCreatedNotification([
+                'reservation_id' => $reservation->id,
+                'status' => 'pending',
+                'salon_name' => $freelancerDisplayName,
+                'target_name' => 'Freelancer Appointment',
+                'client_name' => (string) ($clientUser->name ?? 'Client'),
+                'date' => $reservationDate,
+                'time' => substr($reservationTime, 0, 5),
+            ]));
+        }
+
+        $freshReservation = $this->reservationsBaseQuery()
+            ->where('id', $reservation->id)
+            ->first() ?? $reservation->fresh();
+
+        return response()->json([
+            'message' => 'Reservation created successfully.',
+            'reservation' => $this->toReservationResource($freshReservation, 'client'),
+        ], 201);
+    }
+
     private function getOwnerReservations(int $userId)
     {
         $owner = Owner::query()
@@ -226,9 +346,45 @@ class ReservationController extends Controller
                             });
                     });
             })
+            ->where('status', '!=', 'cancelled')
             ->get();
 
         return $records->map(fn (Reservation $reservation) => $this->toReservationResource($reservation, 'owner'))->values();
+    }
+
+    private function getFreelancerReservations(int $userId)
+    {
+        $freelancer = Freelancer::query()
+            ->where('user_id', $userId)
+            ->first();
+
+        if (! $freelancer) {
+            return collect();
+        }
+
+        $records = $this->reservationsBaseQuery()
+            ->where('target_type', 'pack')
+            ->where('target_id', $this->encodeFreelancerTargetId((int) $freelancer->id))
+            ->get();
+
+        return $records->map(fn (Reservation $reservation) => $this->toReservationResource($reservation, 'freelancer'))->values();
+    }
+
+    private function userCanManageReservation(string $role, int $userId, Reservation $reservation): bool
+    {
+        if ($role === 'owner') {
+            return $this->ownerCanManageReservation($userId, $reservation);
+        }
+
+        if ($role === 'freelancer') {
+            return $this->freelancerCanManageReservation($userId, $reservation);
+        }
+
+        if ($role === 'client') {
+            return $this->clientCanManageReservation($userId, $reservation);
+        }
+
+        return false;
     }
 
     private function ownerCanManageReservation(int $userId, Reservation $reservation): bool
@@ -262,6 +418,30 @@ class ReservationController extends Controller
         return false;
     }
 
+    private function freelancerCanManageReservation(int $userId, Reservation $reservation): bool
+    {
+        if (! $this->isFreelancerReservation($reservation)) {
+            return false;
+        }
+
+        $freelancer = Freelancer::query()
+            ->where('user_id', $userId)
+            ->first();
+
+        if (! $freelancer) {
+            return false;
+        }
+
+        $reservationFreelancerId = $this->decodeFreelancerTargetId((int) $reservation->target_id);
+
+        return $reservationFreelancerId !== null && $reservationFreelancerId === (int) $freelancer->id;
+    }
+
+    private function clientCanManageReservation(int $userId, Reservation $reservation): bool
+    {
+        return (int) $reservation->client_id === $userId;
+    }
+
     private function getClientReservations(int $clientId)
     {
         $records = $this->reservationsBaseQuery()
@@ -275,15 +455,15 @@ class ReservationController extends Controller
     {
         return Reservation::query()
             ->with([
-                'client:id,name,email,phone',
+                'client:id,name,email,phone,avatar',
                 'service:id,salon_id,name,price,duration',
                 'service.salon:id,owner_id,salon_name,city,address',
-                'service.salon.owner:id,user_id',
-                'service.salon.owner.user:id,name,email,phone',
+                'service.salon.owner:id,user_id,image_profile',
+                'service.salon.owner.user:id,name,email,phone,avatar',
                 'pack:id,salon_id,name,price',
                 'pack.salon:id,owner_id,salon_name,city,address',
-                'pack.salon.owner:id,user_id',
-                'pack.salon.owner.user:id,name,email,phone',
+                'pack.salon.owner:id,user_id,image_profile',
+                'pack.salon.owner.user:id,name,email,phone,avatar',
             ])
             ->orderByDesc('date')
             ->orderByDesc('time')
@@ -292,18 +472,35 @@ class ReservationController extends Controller
 
     private function toReservationResource(Reservation $reservation, string $viewerRole): array
     {
-        $service = $reservation->target_type === 'service' ? $reservation->service : null;
-        $pack = $reservation->target_type === 'pack' ? $reservation->pack : null;
+        $isFreelancerReservation = $this->isFreelancerReservation($reservation);
+        $service = ! $isFreelancerReservation && $reservation->target_type === 'service' ? $reservation->service : null;
+        $pack = ! $isFreelancerReservation && $reservation->target_type === 'pack' ? $reservation->pack : null;
+        $freelancer = $isFreelancerReservation
+            ? $this->findFreelancerByEncodedTargetId((int) $reservation->target_id)
+            : null;
+        $freelancerUser = $freelancer?->user;
         $salon = $service?->salon ?? $pack?->salon;
         $ownerUser = $salon?->owner?->user;
-        $counterpart = $viewerRole === 'owner' ? $reservation->client : $ownerUser;
+        $counterpart = in_array($viewerRole, ['owner', 'freelancer'], true)
+            ? $reservation->client
+            : ($isFreelancerReservation ? $freelancerUser : $ownerUser);
+        $counterpartAvatar = in_array($viewerRole, ['owner', 'freelancer'], true)
+            ? ($reservation->client?->avatar ?? null)
+            : ($isFreelancerReservation
+                ? ($freelancer?->image_profile ?: $freelancerUser?->avatar)
+                : ($salon?->owner?->image_profile ?: $ownerUser?->avatar));
+        $targetName = $service?->name ?? $pack?->name ?? $freelancerUser?->name ?? 'Reservation';
+        $resourceTargetType = $isFreelancerReservation ? 'freelancer' : (string) $reservation->target_type;
+        $resourceTargetId = $isFreelancerReservation
+            ? ($this->decodeFreelancerTargetId((int) $reservation->target_id) ?? 0)
+            : (int) $reservation->target_id;
 
         return [
             'id' => $reservation->id,
             'status' => (string) $reservation->status,
-            'target_type' => (string) $reservation->target_type,
-            'target_id' => (int) $reservation->target_id,
-            'target_name' => $service?->name ?? $pack?->name ?? 'Reservation',
+            'target_type' => $resourceTargetType,
+            'target_id' => $resourceTargetId,
+            'target_name' => $targetName,
             'date' => $this->toDateString($reservation->date),
             'time' => $this->toTimeString($reservation->time),
             'counterpart' => [
@@ -311,12 +508,14 @@ class ReservationController extends Controller
                 'name' => $counterpart?->name,
                 'email' => $counterpart?->email,
                 'phone' => $counterpart?->phone,
+                'avatar' => $counterpartAvatar,
             ],
             'client' => [
                 'id' => $reservation->client?->id,
                 'name' => $reservation->client?->name,
                 'email' => $reservation->client?->email,
                 'phone' => $reservation->client?->phone,
+                'avatar' => $reservation->client?->avatar,
             ],
             'salon' => [
                 'id' => $salon?->id,
@@ -324,6 +523,16 @@ class ReservationController extends Controller
                 'city' => $salon?->city,
                 'address' => $salon?->address,
             ],
+            'freelancer' => $freelancer ? [
+                'id' => $freelancer->id,
+                'name' => $freelancerUser?->name,
+                'email' => $freelancerUser?->email,
+                'phone' => $freelancerUser?->phone,
+                'avatar' => $freelancerUser?->avatar,
+                'image_profile' => $freelancer->image_profile,
+                'city' => $freelancer->city,
+                'description' => $freelancer->description,
+            ] : null,
             'service' => $service ? [
                 'id' => $service->id,
                 'name' => $service->name,
@@ -338,6 +547,75 @@ class ReservationController extends Controller
             'created_at' => $reservation->created_at?->toIso8601String(),
             'updated_at' => $reservation->updated_at?->toIso8601String(),
         ];
+    }
+
+    private function encodeFreelancerTargetId(int $freelancerId): int
+    {
+        return self::FREELANCER_TARGET_OFFSET + max($freelancerId, 0);
+    }
+
+    private function decodeFreelancerTargetId(int $targetId): ?int
+    {
+        if ($targetId <= self::FREELANCER_TARGET_OFFSET) {
+            return null;
+        }
+
+        $freelancerId = $targetId - self::FREELANCER_TARGET_OFFSET;
+
+        return $freelancerId > 0 ? $freelancerId : null;
+    }
+
+    private function isFreelancerReservation(Reservation $reservation): bool
+    {
+        if ((string) $reservation->target_type !== 'pack') {
+            return false;
+        }
+
+        return $this->decodeFreelancerTargetId((int) $reservation->target_id) !== null;
+    }
+
+    private function findFreelancerByEncodedTargetId(int $targetId): ?Freelancer
+    {
+        $freelancerId = $this->decodeFreelancerTargetId($targetId);
+        if ($freelancerId === null) {
+            return null;
+        }
+
+        return $this->getFreelancerById($freelancerId);
+    }
+
+    private function getFreelancerById(int $freelancerId): ?Freelancer
+    {
+        if (array_key_exists($freelancerId, $this->freelancerCache)) {
+            return $this->freelancerCache[$freelancerId];
+        }
+
+        $freelancer = Freelancer::query()
+            ->with('user:id,name,email,phone,avatar')
+            ->where('id', $freelancerId)
+            ->first();
+
+        $this->freelancerCache[$freelancerId] = $freelancer;
+
+        return $freelancer;
+    }
+
+    private function resolveProviderUser(?Reservation $reservation)
+    {
+        if (! $reservation) {
+            return null;
+        }
+
+        if ($this->isFreelancerReservation($reservation)) {
+            $freelancer = $this->findFreelancerByEncodedTargetId((int) $reservation->target_id);
+            return $freelancer?->user;
+        }
+
+        $service = (string) $reservation->target_type === 'service' ? $reservation->service : null;
+        $pack = (string) $reservation->target_type === 'pack' ? $reservation->pack : null;
+        $salon = $service?->salon ?? $pack?->salon;
+
+        return $salon?->owner?->user;
     }
 
     private function toDateString($value): ?string

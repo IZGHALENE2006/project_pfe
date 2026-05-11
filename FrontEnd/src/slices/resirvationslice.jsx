@@ -26,6 +26,22 @@ export const createReservation = createAsyncThunk(
   }
 );
 
+export const createFreelancerReservation = createAsyncThunk(
+  "reservation/createFreelancerReservation",
+  async ({ freelancerId, payload }, { rejectWithValue }) => {
+    try {
+      const { data } = await api.post(`/freelancers/${freelancerId}/reservations`, payload);
+
+      return {
+        reservation: data?.reservation ?? null,
+        message: data?.message ?? "Reservation created successfully.",
+      };
+    } catch (error) {
+      return rejectWithValue(getErrorMessage(error, "Failed to create reservation."));
+    }
+  }
+);
+
 export const fetchMyReservations = createAsyncThunk(
   "reservation/fetchMyReservations",
   async (_, { rejectWithValue }) => {
@@ -88,6 +104,20 @@ const reservationSlice = createSlice({
         state.successMessage = action.payload.message;
       })
       .addCase(createReservation.rejected, (state, action) => {
+        state.creating = false;
+        state.error = action.payload || "Failed to create reservation.";
+      })
+      .addCase(createFreelancerReservation.pending, (state) => {
+        state.creating = true;
+        state.error = null;
+        state.successMessage = null;
+      })
+      .addCase(createFreelancerReservation.fulfilled, (state, action) => {
+        state.creating = false;
+        state.reservation = action.payload.reservation;
+        state.successMessage = action.payload.message;
+      })
+      .addCase(createFreelancerReservation.rejected, (state, action) => {
         state.creating = false;
         state.error = action.payload || "Failed to create reservation.";
       })

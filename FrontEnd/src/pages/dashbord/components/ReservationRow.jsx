@@ -21,6 +21,9 @@ export default function ReservationRow({ client, location, service, barber, time
           <div>
             <p className="font-bold text-sm text-on-surface">{client.name}</p>
             <p className="text-[11px] font-medium text-slate-400 uppercase tracking-widest">{client.type}</p>
+            {client.phone && (
+              <p className="text-[11px] font-medium text-slate-500 mt-0.5">Phone: {client.phone}</p>
+            )}
           </div>
         </div>
       </td>

@@ -69,6 +69,7 @@ export default function StupProfilebarberSalon() {
   const { salonProfile } = useSelector(selectOnboarding);
 
   const profileImageInputRef = useRef(null);
+  const coverImageInputRef = useRef(null);
   const certificateInputRef = useRef(null);
   const galleryInputRef = useRef(null);
   const cityOptions = useMemo(() => ensureCityOption(salonProfile.city), [salonProfile.city]);
@@ -134,6 +135,28 @@ export default function StupProfilebarberSalon() {
     });
   };
 
+  const handleCoverImageChange = async (event) => {
+    const file = Array.from(event.target.files || []).find((item) => item.type.startsWith("image/"));
+    if (!file) return;
+
+    try {
+      const optimized = await optimizeImageFileToDataUrl(file, {
+        maxWidth: 1600,
+        maxHeight: 900,
+        quality: 0.82,
+      });
+      patchProfile({ coverImage: optimized });
+    } catch {
+      // Keep previous cover image if optimization fails.
+    }
+
+    event.target.value = "";
+  };
+
+  const removeCoverImage = () => {
+    patchProfile({ coverImage: "" });
+  };
+
   const handleProfileImageChange = async (event) => {
     const file = Array.from(event.target.files || []).find((item) => item.type.startsWith("image/"));
     if (!file) return;
@@ -192,6 +215,70 @@ export default function StupProfilebarberSalon() {
         transition={{ delay: 0.05 }}
         className="form-card"
       >
+        <div className="mb-8">
+          <div className="flex items-center justify-between mb-4">
+            <label className="text-sm font-bold text-slate-700">Salon Cover Image</label>
+            <span className="text-xs font-semibold text-slate-400">Recommended: 16:9 banner</span>
+          </div>
+          <input
+            ref={coverImageInputRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={handleCoverImageChange}
+          />
+
+          {isSupportedImageValue(salonProfile.coverImage) ? (
+            <div className="rounded-2xl border border-slate-100 p-4 bg-white shadow-sm">
+              <div className="space-y-4">
+                <div className="overflow-hidden rounded-xl border border-slate-100">
+                  <img
+                    src={salonProfile.coverImage}
+                    alt="Salon cover"
+                    className="w-full h-44 object-cover"
+                    referrerPolicy="no-referrer"
+                  />
+                </div>
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <p className="text-sm font-semibold text-slate-700">Cover image selected</p>
+                    <p className="text-xs text-slate-500">This image will appear as your salon header.</p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => coverImageInputRef.current?.click()}
+                      className="px-3 py-2 text-xs font-semibold rounded-xl border border-slate-200 hover:border-primary/40 hover:text-primary transition-colors"
+                    >
+                      Change
+                    </button>
+                    <button
+                      type="button"
+                      onClick={removeCoverImage}
+                      className="p-2 text-slate-400 hover:text-red-500 transition-colors"
+                      aria-label="Remove salon cover image"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => coverImageInputRef.current?.click()}
+              className="w-full border-2 border-dashed border-slate-200 rounded-2xl p-10 text-center hover:border-primary/40 hover:bg-primary/[0.02] transition-all cursor-pointer group"
+            >
+              <div className="w-14 h-14 bg-slate-50 rounded-2xl flex items-center justify-center mx-auto mb-4 group-hover:scale-105 transition-transform duration-300">
+                <CloudUpload className="w-7 h-7 text-slate-400 group-hover:text-primary transition-colors" />
+              </div>
+              <p className="text-slate-600 font-bold mb-1">Upload your salon cover image</p>
+              <p className="text-xs text-slate-400">JPG, PNG, WEBP</p>
+            </button>
+          )}
+        </div>
+
         <div className="flex items-center justify-between mb-4">
           <label className="text-sm font-bold text-slate-700">Owner Profile Image</label>
           <span className="text-xs font-semibold text-slate-400">Recommended for your public card</span>

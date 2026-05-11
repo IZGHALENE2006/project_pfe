@@ -8,6 +8,7 @@ use App\Http\Controllers\OnboardingController;
 use App\Http\Controllers\Ownere;
 use App\Http\Controllers\Pack as PackController;
 use App\Http\Controllers\ReservationController;
+use App\Http\Controllers\ReviewController;
 use App\Http\Controllers\Services;
 use Illuminate\Support\Facades\Route;
 
@@ -16,6 +17,8 @@ Route::post('/login', [AuthController::class, 'login']);
 Route::post('/auth/google', [AuthController::class, 'googleLogin']);
 Route::get('/user/owners', [Ownere::class, 'index']);
 Route::get('/user/freelancers', [FreelancerController::class, 'index']);
+Route::get('/salons/{salon}/reviews', [ReviewController::class, 'indexSalon']);
+Route::get('/freelancers/{freelancer}/reviews', [ReviewController::class, 'indexFreelancer']);
 Route::get('/email/verify/{id}/{hash}', [AuthController::class, 'verifyEmail'])
     ->middleware(['signed', 'throttle:6,1'])
     ->name('verification.verify');
@@ -43,6 +46,9 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/reservations/my', [ReservationController::class, 'myReservations']);
     Route::patch('/reservations/{reservation}/status', [ReservationController::class, 'updateStatus']);
     Route::post('/salons/{salon}/reservations', [ReservationController::class, 'store']);
+    Route::post('/freelancers/{freelancer}/reservations', [ReservationController::class, 'storeFreelancer']);
+    Route::post('/salons/{salon}/reviews', [ReviewController::class, 'storeSalon']);
+    Route::post('/freelancers/{freelancer}/reviews', [ReviewController::class, 'storeFreelancer']);
     Route::post('/onboarding/freelancer', [OnboardingController::class, 'upsertFreelancer']);
     Route::post('/onboarding/owner', [OnboardingController::class, 'upsertOwner']);
     Route::post('/email/verification-notification', [AuthController::class, 'resendVerificationEmail'])

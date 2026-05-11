@@ -19,7 +19,13 @@ import markerIcon from "leaflet/dist/images/marker-icon.png";
 import markerShadow from "leaflet/dist/images/marker-shadow.png";
 import { AllOwnerProfiles } from "../../slices/ownereSlice";
 import { clearReservationFeedback, createReservation } from "../../slices/resirvationslice";
+import {
+  clearReviewFeedback,
+  createSalonReview,
+  fetchSalonReviews,
+} from "../../slices/reviewSlice";
 import { DEFAULT_MEDIA_FALLBACK, resolveMediaUrl } from "../../utils/mediaUrl";
+import AddReviewModal from "../AddReviewmodel";
 
 const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 const DEFAULT_SALON_LATITUDE = 33.5731;
@@ -132,6 +138,11 @@ const formatDuration = (value) => {
 
   const raw = String(value ?? "").trim();
   return raw ? raw : "Duration N/A";
+};
+
+const parseCount = (value) => {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
 };
 
 const Badge = ({ children, className = "" }) => (
@@ -382,6 +393,7 @@ export default function SaloneOwnerePublic() {
   const [selectedServiceId, setSelectedServiceId] = useState("");
   const [selectedPack, setSelectedPack] = useState(null);
   const [bookingLocalError, setBookingLocalError] = useState("");
+  const [isReviewModalOpen, setIsReviewModalOpen] = useState(false);
 
   const { AllOwners, loading, error } = useSelector((state) => state.owners);
   const {
@@ -390,6 +402,14 @@ export default function SaloneOwnerePublic() {
     successMessage: bookingSuccess,
     reservation: latestCreatedReservation,
   } = useSelector((state) => state.reservation);
+  const {
+    reviews: reviewItems,
+    loading: reviewsLoading,
+    creating: isSubmittingReview,
+    error: reviewError,
+    targetType: reviewTargetType,
+    targetId: reviewTargetId,
+  } = useSelector((state) => state.review);
   const { isAuthenticated, token, user } = useSelector((state) => state.auth);
 
   useEffect(() => {
@@ -401,6 +421,8 @@ export default function SaloneOwnerePublic() {
   useEffect(() => {
     setBookingLocalError("");
     dispatch(clearReservationFeedback());
+    dispatch(clearReviewFeedback());
+    setIsReviewModalOpen(false);
   }, [dispatch, salonId]);
 
   const { owner, salon } = useMemo(() => {
@@ -442,6 +464,26 @@ export default function SaloneOwnerePublic() {
     return { owner: ownerMatch || null, salon: salonMatch || null };
   }, [AllOwners, ownerId, salonId]);
 
+  const salonIdAsNumber = useMemo(() => {
+    const source = salon?.id ?? salonId;
+    const parsed = Number(source);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+  }, [salon?.id, salonId]);
+
+  useEffect(() => {
+    if (!salonIdAsNumber) {
+      return;
+    }
+
+    dispatch(fetchSalonReviews({ salonId: salonIdAsNumber }));
+  }, [dispatch, salonIdAsNumber]);
+
+  const reviews = useMemo(() => {
+    if (reviewTargetType !== "salon") return [];
+    if (Number(reviewTargetId) !== Number(salonIdAsNumber)) return [];
+    return Array.isArray(reviewItems) ? reviewItems : [];
+  }, [reviewItems, reviewTargetId, reviewTargetType, salonIdAsNumber]);
+
   useEffect(() => {
     const sections = ["about", "location", "hours", "services", "packages", "gallery"];
     const handleScroll = () => {
@@ -477,8 +519,31 @@ export default function SaloneOwnerePublic() {
     );
   }
 
-  const rawRating = Number(salon?.average_rating ?? salon?.rating ?? owner?.average_rating ?? owner?.rating ?? 0);
-  const rating = Number.isFinite(rawRating) && rawRating > 0 ? rawRating.toFixed(1) : "New";
+  const fallbackRawRating = Number(salon?.average_rating ?? salon?.rating ?? owner?.average_rating ?? owner?.rating ?? 0);
+  const fallbackRatingLabel = Number.isFinite(fallbackRawRating) && fallbackRawRating > 0 ? fallbackRawRating.toFixed(1) : "New";
+  const fallbackReviewCount = parseCount(salon?.reviews_count ?? salon?.reviewsCount ?? owner?.reviews_count ?? owner?.reviewsCount);
+  const reviewStats = useMemo(() => {
+    if (!Array.isArray(reviews) || reviews.length === 0) {
+      return {
+        averageLabel: fallbackRatingLabel,
+        count: fallbackReviewCount,
+      };
+    }
+
+    const ratings = reviews
+      .map((review) => Number(review?.rating))
+      .filter((value) => Number.isFinite(value) && value > 0);
+    const average = ratings.length > 0
+      ? ratings.reduce((sum, value) => sum + value, 0) / ratings.length
+      : 0;
+
+    return {
+      averageLabel: average > 0 ? average.toFixed(1) : fallbackRatingLabel,
+      count: reviews.length,
+    };
+  }, [fallbackRatingLabel, fallbackReviewCount, reviews]);
+  const rating = reviewStats.averageLabel;
+  const reviewCount = reviewStats.count;
 
   const salonName = salon?.salon_name || "Salon";
   const city = salon?.city || "No city available";
@@ -496,7 +561,7 @@ export default function SaloneOwnerePublic() {
   const ownerName = owner?.user?.name || "Salon Owner";
   const ownerImage = resolveMediaUrl(owner?.image_profile || owner?.user?.avatar || "", DEFAULT_MEDIA_FALLBACK);
   const heroImage = resolveMediaUrl(
-    salon?.galleries?.[0]?.image || owner?.user?.cover_image || owner?.image_profile || "",
+    salon?.cover_image || salon?.galleries?.[0]?.image || owner?.user?.cover_image || owner?.image_profile || "",
     DEFAULT_MEDIA_FALLBACK
   );
 
@@ -643,6 +708,35 @@ export default function SaloneOwnerePublic() {
     }
   };
 
+  const openReviewModal = () => {
+    if (!canReserveAsAuthenticatedUser) {
+      navigate("/login");
+      return;
+    }
+
+    dispatch(clearReviewFeedback());
+    setIsReviewModalOpen(true);
+  };
+
+  const handleReviewSubmit = async (payload) => {
+    if (!salonIdAsNumber) {
+      return false;
+    }
+
+    const action = await dispatch(
+      createSalonReview({
+        salonId: salonIdAsNumber,
+        payload: {
+          rating: payload?.rating,
+          comment: payload?.comment ?? "",
+          photo: payload?.photo ?? null,
+        },
+      })
+    );
+
+    return createSalonReview.fulfilled.match(action);
+  };
+
   return (
     <div className="min-h-screen bg-surface selection:bg-primary/10">
       <main className="max-w-7xl mx-auto px-5 pt-6 pb-24 md:pb-12">
@@ -658,6 +752,7 @@ export default function SaloneOwnerePublic() {
                     <div className="flex items-center gap-1 bg-white/20 backdrop-blur-md px-2 py-0.5 rounded-full">
                       <Star size={10} className="fill-yellow-400 text-yellow-400" />
                       <span className="text-[10px] font-bold">{rating} Studio Rating</span>
+                      <span className="text-[10px] font-semibold opacity-90">({reviewCount})</span>
                     </div>
                   </div>
                   <h1 className="text-3xl md:text-5xl mb-3">{salonName}</h1>
@@ -946,6 +1041,48 @@ export default function SaloneOwnerePublic() {
                 <PlaceholderCard title="No gallery photos yet" text="Gallery photos will appear here once uploaded by the owner." />
               )}
             </section>
+
+            <section id="reviews" className="scroll-mt-32">
+              <SectionHeading>Client Reviews</SectionHeading>
+              <div className="bg-white rounded-2xl border border-slate-100 p-6 md:p-8 shadow-sm">
+                <div className="flex flex-wrap items-end justify-between gap-4">
+                  <div>
+                    <p className="text-sm text-on-surface-variant">Share your experience with this salon.</p>
+                    <div className="mt-2 flex items-center gap-2 text-slate-700">
+                      <Star className="w-4 h-4 text-amber-400 fill-amber-400" />
+                      <span className="text-sm font-bold">{rating} Studio Rating</span>
+                      <span className="text-xs font-semibold text-slate-500">({reviewCount} reviews)</span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={openReviewModal}
+                    className="px-4 py-2 rounded-xl bg-primary text-white text-xs font-bold uppercase tracking-wider shadow-sm hover:bg-primary-container transition-colors"
+                  >
+                    Add Review
+                  </button>
+                </div>
+                <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
+                  {reviewsLoading ? (
+                    <p className="text-sm font-semibold text-slate-600">Loading reviews...</p>
+                  ) : reviews.length === 0 ? (
+                    <>
+                      <p className="text-sm font-semibold text-slate-700">Public reviews will appear here.</p>
+                      <p className="text-xs text-slate-500 mt-1">For now, you can start by adding the first review.</p>
+                    </>
+                  ) : (
+                    <div className="space-y-4">
+                      {reviews.map((review) => (
+                        <SalonReviewCard key={review?.id ?? `${review?.created_at ?? "review"}`} review={review} />
+                      ))}
+                    </div>
+                  )}
+                  {reviewError && !reviewsLoading && (
+                    <p className="mt-3 text-xs font-semibold text-red-700">{reviewError}</p>
+                  )}
+                </div>
+              </div>
+            </section>
           </div>
 
           <aside className="hidden lg:block lg:col-span-4 sticky top-32 space-y-6">
@@ -1109,6 +1246,79 @@ export default function SaloneOwnerePublic() {
           </button>
         ))}
       </nav>
+
+      <AddReviewModal
+        isOpen={isReviewModalOpen}
+        onClose={() => setIsReviewModalOpen(false)}
+        subjectName={salonName}
+        subjectSubtitle="How was your salon experience?"
+        subjectAvatar={ownerImage}
+        defaultServices={services.slice(0, 3).map((service) => service?.name).filter(Boolean)}
+        onSubmit={handleReviewSubmit}
+        submitting={isSubmittingReview}
+      />
     </div>
+  );
+}
+
+function SalonReviewCard({ review }) {
+  const author = String(review?.client?.name ?? "").trim() || "Client";
+  const avatar = resolveMediaUrl(review?.client?.avatar || "", "");
+  const photo = resolveMediaUrl(review?.photo || "", "");
+  const createdAtLabel = String(review?.created_human ?? "").trim() || "Recently";
+  const comment = String(review?.comment ?? "").trim() || "No written comment.";
+  const normalizedRating = Math.min(5, Math.max(1, Number(review?.rating) || 1));
+
+  return (
+    <article className="rounded-xl border border-slate-100 bg-white p-4">
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <div className="h-10 w-10 overflow-hidden rounded-full bg-slate-100 flex items-center justify-center">
+            {avatar ? (
+              <img
+                src={avatar}
+                alt={author}
+                className="h-full w-full object-cover"
+                referrerPolicy="no-referrer"
+                onError={(event) => {
+                  event.currentTarget.onerror = null;
+                  event.currentTarget.src = DEFAULT_MEDIA_FALLBACK;
+                }}
+              />
+            ) : (
+              <User size={18} className="text-slate-400" />
+            )}
+          </div>
+          <div>
+            <p className="text-sm font-bold text-on-surface">{author}</p>
+            <div className="mt-1 flex items-center gap-0.5">
+              {Array.from({ length: 5 }).map((_, index) => (
+                <Star
+                  key={`${review?.id ?? author}-star-${index}`}
+                  className={`h-3.5 w-3.5 ${index < normalizedRating ? "fill-amber-400 text-amber-400" : "text-slate-300"}`}
+                />
+              ))}
+            </div>
+          </div>
+        </div>
+        <span className="text-[11px] font-semibold text-slate-500">{createdAtLabel}</span>
+      </div>
+
+      <p className="mt-3 text-sm leading-relaxed text-slate-700 italic">"{comment}"</p>
+
+      {photo && (
+        <div className="mt-3 overflow-hidden rounded-lg border border-slate-100">
+          <img
+            src={photo}
+            alt={`${author} review`}
+            className="h-44 w-full object-cover"
+            referrerPolicy="no-referrer"
+            onError={(event) => {
+              event.currentTarget.style.display = "none";
+            }}
+          />
+        </div>
+      )}
+    </article>
   );
 }

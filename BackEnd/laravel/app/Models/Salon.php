@@ -13,6 +13,7 @@ class Salon extends Model
         'city',
         'address',
         'description',
+        'cover_image',
         'latitude',
         'longitude',
         'is_open',

@@ -8,6 +8,8 @@ use App\Models\Salon;
 use App\Models\Reservation;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 
 class Ownere extends Controller
 {
@@ -126,25 +128,57 @@ class Ownere extends Controller
             'city' => ['required', 'string', 'max:255'],
             'address' => ['required', 'string', 'max:255'],
             'description' => ['nullable', 'string'],
+            'cover_image' => ['nullable', 'string', 'max:2000000'],
             'latitude' => ['nullable', 'numeric', 'between:-90,90'],
             'longitude' => ['nullable', 'numeric', 'between:-180,180'],
+            'opening_hours' => ['nullable', 'array'],
+            'opening_hours.*.day' => ['required', 'string', 'max:32'],
+            'opening_hours.*.open_time' => ['required', 'date_format:H:i'],
+            'opening_hours.*.close_time' => ['required', 'date_format:H:i'],
         ]);
 
-        $salon->salon_name = $validated['salon_name'];
-        $salon->city = $validated['city'];
-        $salon->address = $validated['address'];
-        $salon->description = $validated['description'] ?? null;
-        $salon->latitude = array_key_exists('latitude', $validated) && $validated['latitude'] !== null
-            ? (float) $validated['latitude']
-            : null;
-        $salon->longitude = array_key_exists('longitude', $validated) && $validated['longitude'] !== null
-            ? (float) $validated['longitude']
-            : null;
-        $salon->save();
+        DB::transaction(function () use ($salon, $validated) {
+            $salon->salon_name = $validated['salon_name'];
+            $salon->city = $validated['city'];
+            $salon->address = $validated['address'];
+            $salon->description = $validated['description'] ?? null;
+            if (array_key_exists('latitude', $validated)) {
+                $salon->latitude = $validated['latitude'] !== null
+                    ? (float) $validated['latitude']
+                    : null;
+            }
+
+            if (array_key_exists('longitude', $validated)) {
+                $salon->longitude = $validated['longitude'] !== null
+                    ? (float) $validated['longitude']
+                    : null;
+            }
+
+            if (array_key_exists('cover_image', $validated)) {
+                $salon->cover_image = $this->storeImageOrKeepUrl(
+                    $validated['cover_image'],
+                    'salons/'.$salon->id.'/cover'
+                );
+            }
+
+            $salon->save();
+
+            if (array_key_exists('opening_hours', $validated)) {
+                $salon->openingHours()->delete();
+
+                foreach ($validated['opening_hours'] as $item) {
+                    $salon->openingHours()->create([
+                        'day' => $item['day'],
+                        'open_time' => $item['open_time'],
+                        'close_time' => $item['close_time'],
+                    ]);
+                }
+            }
+        });
 
         return response()->json([
             'message' => 'Salon general info updated successfully.',
-            'salon' => $salon->fresh(),
+            'salon' => $salon->fresh()->load(['openingHours']),
         ]);
     }
 
@@ -191,5 +225,58 @@ class Ownere extends Controller
     public function destroy(string $id)
     {
         //
+    }
+
+    private function storeImageOrKeepUrl(?string $value, string $directory): ?string
+    {
+        if (! is_string($value)) {
+            return null;
+        }
+
+        $value = trim($value);
+
+        if ($value === '') {
+            return null;
+        }
+
+        if (preg_match('/^https?:\/\//i', $value) === 1) {
+            return $value;
+        }
+
+        if (! str_starts_with($value, 'data:image/')) {
+            return null;
+        }
+
+        if (preg_match('/^data:image\/([a-zA-Z0-9.+-]+);base64,(.*)$/', $value, $matches) !== 1) {
+            return null;
+        }
+
+        $extension = strtolower($matches[1]);
+        $extension = match ($extension) {
+            'jpg', 'jpeg' => 'jpg',
+            'png' => 'png',
+            'webp' => 'webp',
+            'gif' => 'gif',
+            default => null,
+        };
+
+        if (! $extension) {
+            return null;
+        }
+
+        $decoded = base64_decode(str_replace(' ', '+', $matches[2]), true);
+
+        if ($decoded === false) {
+            return null;
+        }
+
+        if (strlen($decoded) > 5 * 1024 * 1024) {
+            return null;
+        }
+
+        $path = trim($directory, '/').'/'.Str::uuid().'.'.$extension;
+        Storage::disk('public')->put($path, $decoded);
+
+        return Storage::url($path);
     }
 }

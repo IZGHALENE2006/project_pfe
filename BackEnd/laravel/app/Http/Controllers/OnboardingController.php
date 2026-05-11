@@ -88,6 +88,7 @@ class OnboardingController extends Controller
             'salon.city' => ['required', 'string', 'max:255'],
             'salon.address' => ['required', 'string', 'max:255'],
             'salon.description' => ['nullable', 'string'],
+            'salon.cover_image' => ['nullable', 'string', 'max:2000000'],
             'salon.latitude' => ['nullable', 'numeric', 'between:-90,90'],
             'salon.longitude' => ['nullable', 'numeric', 'between:-180,180'],
             'salon.is_open' => ['nullable', 'boolean'],
@@ -157,6 +158,14 @@ class OnboardingController extends Controller
             : null;
         $salon->is_open = $salonPayload['is_open'] ?? true;
         $salon->save();
+
+        if (array_key_exists('cover_image', $salonPayload)) {
+            $salon->cover_image = $this->storeImageOrKeepUrl(
+                $salonPayload['cover_image'],
+                'salons/'.$salon->id.'/cover'
+            );
+            $salon->save();
+        }
 
         $openingHours = $salonPayload['opening_hours'] ?? [];
         $salon->openingHours()->delete();
