@@ -1,0 +1,51 @@
+<?php
+
+use App\Http\Controllers\AuthController;
+use App\Http\Controllers\FreelancerController;
+use App\Http\Controllers\Gallery as GalleryController;
+use App\Http\Controllers\NotificationController;
+use App\Http\Controllers\OnboardingController;
+use App\Http\Controllers\Ownere;
+use App\Http\Controllers\Pack as PackController;
+use App\Http\Controllers\ReservationController;
+use App\Http\Controllers\Services;
+use Illuminate\Support\Facades\Route;
+
+Route::post('/register', [AuthController::class, 'register']);
+Route::post('/login', [AuthController::class, 'login']);
+Route::post('/auth/google', [AuthController::class, 'googleLogin']);
+Route::get('/user/owners', [Ownere::class, 'index']);
+Route::get('/user/freelancers', [FreelancerController::class, 'index']);
+Route::get('/email/verify/{id}/{hash}', [AuthController::class, 'verifyEmail'])
+    ->middleware(['signed', 'throttle:6,1'])
+    ->name('verification.verify');
+
+Route::middleware('auth:sanctum')->group(function () {
+    Route::get('/user', [AuthController::class, 'me']);
+    Route::get('/freelancer/profile', [FreelancerController::class, 'me']);
+    Route::patch('/freelancer/profile', [FreelancerController::class, 'updateProfile']);
+    Route::patch('/user/role', [AuthController::class, 'updateRole']);
+    Route::patch('/owner/salons/{salon}/general-info', [Ownere::class, 'updateSalonGeneralInfo']);
+    Route::delete('/owner/salons/{salon}', [Ownere::class, 'deleteSalon']);
+    Route::post('/owner/salons/{salon}/services', [Services::class, 'store']);
+    Route::patch('/owner/salons/{salon}/services/{service}', [Services::class, 'update']);
+    Route::delete('/owner/salons/{salon}/services/{service}', [Services::class, 'destroy']);
+    Route::post('/owner/salons/{salon}/galleries', [GalleryController::class, 'store']);
+    Route::delete('/owner/salons/{salon}/galleries/{gallery}', [GalleryController::class, 'destroy']);
+    Route::post('/owner/salons/{salon}/packs', [PackController::class, 'store']);
+    Route::patch('/owner/salons/{salon}/packs/{pack}', [PackController::class, 'update']);
+    Route::delete('/owner/salons/{salon}/packs/{pack}', [PackController::class, 'destroy']);
+    Route::get('/notifications', [NotificationController::class, 'index']);
+    Route::patch('/notifications/read-all', [NotificationController::class, 'markAllAsRead']);
+    Route::patch('/notifications/{notificationId}/read', [NotificationController::class, 'markAsRead']);
+    Route::delete('/notifications', [NotificationController::class, 'destroyAll']);
+    Route::delete('/notifications/{notificationId}', [NotificationController::class, 'destroy']);
+    Route::get('/reservations/my', [ReservationController::class, 'myReservations']);
+    Route::patch('/reservations/{reservation}/status', [ReservationController::class, 'updateStatus']);
+    Route::post('/salons/{salon}/reservations', [ReservationController::class, 'store']);
+    Route::post('/onboarding/freelancer', [OnboardingController::class, 'upsertFreelancer']);
+    Route::post('/onboarding/owner', [OnboardingController::class, 'upsertOwner']);
+    Route::post('/email/verification-notification', [AuthController::class, 'resendVerificationEmail'])
+        ->middleware('throttle:6,1');
+    Route::post('/logout', [AuthController::class, 'logout']);
+});

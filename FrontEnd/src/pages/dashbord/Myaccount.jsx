@@ -1,0 +1,56 @@
+import { Outlet, useLocation } from 'react-router-dom';
+import { useSelector } from 'react-redux';
+import { AnimatePresence } from 'framer-motion';
+import Sidebar from './components/Sidebar';
+import TopBar from './components/TopBar';
+import { normalizeRole } from '../../utils/dashboardPath';
+
+const TITLES_BY_ROLE = {
+  owner: {
+    '/my-profile': 'Dashboard',
+    '/my-profile/Dashboard': 'Dashboard',
+    '/my-profile/salons': 'My Salons',
+    '/my-profile/barbers': 'Barbers',
+    '/my-profile/reservations': 'Reservations',
+  },
+  freelancer: {
+    '/my-profile': 'Reservations',
+    '/my-profile/reservations': 'Incoming Reservations',
+    '/my-profile/profile': 'My Profile',
+  },
+  client: {
+    '/my-profile': 'My Reservations',
+    '/my-profile/reservations': 'My Reservations',
+  },
+};
+
+function getPageTitle(pathname, role) {
+  const roleMap = TITLES_BY_ROLE[role] || TITLES_BY_ROLE.client;
+  return roleMap[pathname] || roleMap['/my-profile'] || 'Dashboard';
+}
+
+function AppContent() {
+  const location = useLocation();
+  const role = normalizeRole(useSelector((state) => state.auth.user?.role));
+
+  return (
+    <div className="flex min-h-screen bg-surface">
+      <Sidebar />
+
+      <main className="flex-1 ml-64 min-h-screen flex flex-col">
+        <TopBar title={getPageTitle(location.pathname, role)} />
+
+        <div className="flex-1 overflow-x-hidden">
+          <AnimatePresence mode="wait">
+            <Outlet />
+          </AnimatePresence>
+        </div>
+      </main>
+    </div>
+  );
+}
+
+export default function Myaccount() {
+  return <AppContent />;
+}
+

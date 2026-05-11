@@ -1,0 +1,87 @@
+﻿export const MOCK_BARBERS = [
+  {
+    id: 'salon-1',
+    name: 'Atlas Fade Studio',
+    imageUrl: 'https://picsum.photos/seed/atlas-fade/800/600',
+    rating: 4.9,
+    reviews: 312,
+    type: 'salon',
+    tagline: 'Skin fade specialists',
+    priceLevel: '$$',
+    location: 'Maarif, Casablanca',
+    distance: '1.2 km',
+    services: ['Skin Fade', 'Beard Trim', 'Hot Towel Shave', 'Face Scrub'],
+    nextAvailable: 'Today, 16:30'
+  },
+  {
+    id: 'freelancer-1',
+    name: 'Yassine Cuts',
+    imageUrl: 'https://picsum.photos/seed/yassine-cuts/800/600',
+    rating: 4.8,
+    reviews: 187,
+    type: 'freelancer',
+    tagline: 'Modern street cuts',
+    priceLevel: '$',
+    location: 'Gauthier, Casablanca',
+    distance: '2.0 km',
+    services: ['Low Taper', 'Line Up', 'Beard Sculpt'],
+    nextAvailable: 'Replies in 20 min'
+  },
+  {
+    id: 'salon-2',
+    name: 'Rabat Groom House',
+    imageUrl: 'https://picsum.photos/seed/rabat-groom/800/600',
+    rating: 4.7,
+    reviews: 224,
+    type: 'salon',
+    tagline: 'Classic and premium service',
+    priceLevel: '$$$',
+    location: 'Agdal, Rabat',
+    distance: '3.7 km',
+    services: ['Classic Cut', 'Scissor Cut', 'Head Massage'],
+    nextAvailable: 'Tomorrow, 10:00'
+  },
+  {
+    id: 'freelancer-2',
+    name: 'Hamza Barber Pro',
+    imageUrl: 'https://picsum.photos/seed/hamza-pro/800/600',
+    rating: 4.9,
+    reviews: 140,
+    type: 'freelancer',
+    tagline: 'Home service available',
+    priceLevel: '$$',
+    location: 'Hay Riad, Rabat',
+    distance: '4.3 km',
+    services: ['Buzz Cut', 'Skin Fade', 'Kids Cut'],
+    nextAvailable: 'Replies in 10 min'
+  },
+  {
+    id: 'salon-3',
+    name: 'Marrakech Blade Club',
+    imageUrl: 'https://picsum.photos/seed/marrakech-blade/800/600',
+    rating: 4.6,
+    reviews: 95,
+    type: 'salon',
+    tagline: 'Fast booking, clean setup',
+    priceLevel: '$$',
+    location: 'Guéliz, Marrakech',
+    distance: '1.8 km',
+    services: ['Fade Cut', 'Beard Grooming', 'Hair Wash'],
+    nextAvailable: 'Today, 18:15'
+  },
+  {
+    id: 'freelancer-3',
+    name: 'Omar Precision',
+    imageUrl: 'https://picsum.photos/seed/omar-precision/800/600',
+    rating: 4.8,
+    reviews: 210,
+    type: 'freelancer',
+    tagline: 'Sharp details every time',
+    priceLevel: '$$',
+    location: 'Mers Sultan, Casablanca',
+    distance: '0.9 km',
+    services: ['Temple Fade', 'Beard Fade', 'Design Lines', 'Eyebrow Trim'],
+    nextAvailable: 'Replies in 35 min'
+  }
+];
+
