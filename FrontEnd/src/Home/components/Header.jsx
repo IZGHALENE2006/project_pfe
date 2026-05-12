@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import { Bell, Menu } from "lucide-react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, NavLink, useNavigate } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
 import { logoutUser } from "../../features/auth/authSlice";
 import {
@@ -49,6 +49,13 @@ const toRelativeTime = (isoValue) => {
   });
 };
 
+const getDesktopNavLinkClass = ({ isActive }) =>
+  `py-5 transition-colors ${
+    isActive
+      ? "text-primary-brand border-b-2 border-primary-brand"
+      : "text-slate-600 hover:text-primary-brand"
+  }`;
+
 export default function Header() {
   const dispatch = useDispatch();
   const navigate = useNavigate();
@@ -76,6 +83,7 @@ export default function Header() {
       : !user?.role
         ? "/choice-role"
         : getDashboardHomeByRole(user.role);
+  const jobBoardPath = "/offer";
   const displayName = user?.name?.trim() || "My Profile";
   const roleLabel = ROLE_LABELS[user?.role] || "Member";
   const avatarUrl = resolveMediaUrl(user?.avatar || "", "");
@@ -208,8 +216,15 @@ export default function Header() {
         </div>
 
         <nav className="hidden md:flex items-center gap-8 font-display text-sm font-medium">
-          <a className="text-primary-brand border-b-2 border-primary-brand py-5 transition-colors" href="#">Find Barbers</a>
-          <a className="text-slate-600 hover:text-primary-brand transition-colors py-5" href="#">Job Board</a>
+          <NavLink to="/" end className={getDesktopNavLinkClass}>
+            Home
+          </NavLink>
+          <NavLink to="/Find" className={getDesktopNavLinkClass}>
+            Find Barbers
+          </NavLink>
+          <NavLink to={jobBoardPath} className={getDesktopNavLinkClass}>
+            Job Board
+          </NavLink>
         </nav>
 
         <div className="flex items-center gap-4">

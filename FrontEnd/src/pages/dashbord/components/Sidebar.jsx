@@ -1,5 +1,6 @@
 import { NavLink, useNavigate } from 'react-router-dom';
 import {
+  BriefcaseBusiness,
   CalendarCheck,
   HelpCircle,
   LayoutDashboard,
@@ -25,6 +26,7 @@ const NAV_BY_ROLE = {
     { icon: LayoutDashboard, label: 'Dashboard', path: '/my-profile/Dashboard' },
     { icon: Store, label: 'My Salons', path: '/my-profile/salons' },
     { icon: Users, label: 'Barbers', path: '/my-profile/barbers' },
+    { icon: BriefcaseBusiness, label: 'Offers', path: '/my-profile/offers' },
     { icon: CalendarCheck, label: 'Reservations', path: '/my-profile/reservations' },
   ],
   freelancer: [
@@ -104,4 +106,3 @@ export default function Sidebar() {
     </aside>
   );
 }
-

@@ -14,15 +14,17 @@ import Homepage from "./Home/components/Homrpage";
 import Myaccount from "./pages/dashbord/Myaccount";
 import Dashboard from "./pages/dashbord/pages/Dashboard";
 import MySalons from "./pages/dashbord/pages/MySalons";
-import MangerSalon from "./pages/salone/mangerSalon";
 import Reservations from "./pages/dashbord/pages/Reservations";
 import Barbers from "./pages/dashbord/pages/Barbers";
 import FreelancerProfile from "./pages/dashbord/pages/FreelancerProfile";
+import Offers from "./pages/dashbord/pages/Offers";
 import PublicFreelancerProfile from "./pages/publicprofile/publicFreelancerProfile";
 import SaloneOwnerePublic from "./pages/publicprofile/saloneOwnerePublic";
 import { getDashboardHomeByRole } from "./utils/dashboardPath";
 import ManagerSalon from "./pages/salone/mangerSalon";
 import FiendBarber from "./pages/pageFind/FiendBarber";
+import AddNewSalon from "./pages/dashbord/components/pageAddNewSalone";
+import JobBoard from "./Home/components/JobBoard";
 
 function RequireVerified({ children }) {
   const { token, user, loading } = useSelector((state) => state.auth);
@@ -113,7 +115,7 @@ function App() {
     <Route path="/salon/:ownerId/:salonId" element={<SaloneOwnerePublic />} />
     <Route path="/freelancer/:id" element={<PublicFreelancerProfile />} />
         <Route path="/Find" element={<FiendBarber/>}/>
-
+<Route path="/offer" element={<JobBoard />} />
     <Route
       path="/my-profile"
       element={
@@ -126,7 +128,9 @@ function App() {
   <Route path="Dashboard" element={<Dashboard />} />
   <Route path="salons" element={<MySalons />} />
     <Route path="salons/edit/:ownerId/:salonId" element={<ManagerSalon />} />
+    <Route path="salons/add" element={<AddNewSalon />} />
   <Route path="barbers" element={<Barbers />} />
+  <Route path="offers" element={<Offers />} />
   <Route path="reservations" element={<Reservations />} />
   <Route path="profile" element={<FreelancerProfile />} />
 </Route>

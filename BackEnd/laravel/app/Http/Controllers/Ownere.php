@@ -112,6 +112,119 @@ class Ownere extends Controller
         //
     }
 
+    public function storeSalon(Request $request): JsonResponse
+    {
+        $user = $request->user();
+
+        if (! $user || ! $user->hasVerifiedEmail()) {
+            return response()->json([
+                'message' => 'Please verify your email before creating a salon.',
+            ], 403);
+        }
+
+        $owner = Owner::query()->firstOrCreate(
+            ['user_id' => $user->id],
+            [
+                'about' => null,
+                'certificates' => [],
+                'image_profile' => null,
+            ]
+        );
+
+        $validated = $request->validate([
+            'phone' => ['nullable', 'string', 'max:30'],
+            'salon_name' => ['required', 'string', 'max:255'],
+            'city' => ['required', 'string', 'max:255'],
+            'address' => ['required', 'string', 'max:255'],
+            'description' => ['nullable', 'string'],
+            'cover_image' => ['nullable', 'string', 'max:2000000'],
+            'latitude' => ['nullable', 'numeric', 'between:-90,90'],
+            'longitude' => ['nullable', 'numeric', 'between:-180,180'],
+            'is_open' => ['nullable', 'boolean'],
+            'opening_hours' => ['nullable', 'array'],
+            'opening_hours.*.day' => ['required', 'string', 'max:32'],
+            'opening_hours.*.open_time' => ['required', 'date_format:H:i'],
+            'opening_hours.*.close_time' => ['required', 'date_format:H:i'],
+            'gallery' => ['nullable', 'array'],
+            'gallery.*' => ['string', 'max:2000000'],
+        ]);
+
+        $userUpdatePayload = [];
+        $phone = trim((string) ($validated['phone'] ?? ''));
+        if ($phone !== '') {
+            $userUpdatePayload['phone'] = $phone;
+        }
+
+        if (trim((string) ($user->role ?? '')) !== 'owner') {
+            $userUpdatePayload['role'] = 'owner';
+        }
+
+        if (! empty($userUpdatePayload)) {
+            $user->update($userUpdatePayload);
+        }
+
+        $salon = DB::transaction(function () use ($owner, $validated) {
+            $salon = new Salon();
+            $salon->owner_id = $owner->id;
+            $salon->salon_name = $validated['salon_name'];
+            $salon->city = $validated['city'];
+            $salon->address = $validated['address'];
+            $salon->description = $validated['description'] ?? null;
+            $salon->is_open = $validated['is_open'] ?? true;
+            $salon->latitude = array_key_exists('latitude', $validated) && $validated['latitude'] !== null
+                ? (float) $validated['latitude']
+                : null;
+            $salon->longitude = array_key_exists('longitude', $validated) && $validated['longitude'] !== null
+                ? (float) $validated['longitude']
+                : null;
+
+            $salon->save();
+
+            if (array_key_exists('cover_image', $validated)) {
+                $storedCover = $this->storeImageOrKeepUrl(
+                    $validated['cover_image'],
+                    'salons/'.$salon->id.'/cover'
+                );
+
+                if ($storedCover) {
+                    $salon->cover_image = $storedCover;
+                    $salon->save();
+                }
+            }
+
+            if (array_key_exists('opening_hours', $validated)) {
+                foreach ($validated['opening_hours'] as $item) {
+                    $salon->openingHours()->create([
+                        'day' => $item['day'],
+                        'open_time' => $item['open_time'],
+                        'close_time' => $item['close_time'],
+                    ]);
+                }
+            }
+
+            if (array_key_exists('gallery', $validated)) {
+                $galleryImages = collect($validated['gallery'])
+                    ->map(fn ($value) => $this->storeImageOrKeepUrl($value, 'salons/'.$salon->id.'/gallery'))
+                    ->filter()
+                    ->values()
+                    ->all();
+
+                foreach ($galleryImages as $image) {
+                    $salon->galleries()->create([
+                        'image' => $image,
+                    ]);
+                }
+            }
+
+            return $salon;
+        });
+
+        return response()->json([
+            'message' => 'Salon created successfully.',
+            'salon' => $salon->fresh()->load(['openingHours', 'galleries']),
+        ], 201);
+    }
+
     public function updateSalonGeneralInfo(Request $request, Salon $salon): JsonResponse
     {
         $user = $request->user();

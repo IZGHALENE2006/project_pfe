@@ -20,6 +20,7 @@ const SILENT_SUCCESS_TYPES = new Set([
   "owners/fetchAll/fulfilled",
   "freelancers/fetchAll/fulfilled",
   "salon/fetchOwnerSalons/fulfilled",
+  "offers/fetchOwnerOffers/fulfilled",
   "reservation/fetchMyReservations/fulfilled",
   "notification/fetchNotifications/fulfilled",
   "notification/markNotificationAsRead/fulfilled",

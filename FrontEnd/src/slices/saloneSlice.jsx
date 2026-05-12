@@ -7,6 +7,9 @@ const initialState = {
   selectedSalonId: null,
   loading: false,
   error: null,
+  creating: false,
+  createError: null,
+  createMessage: null,
   saving: false,
   saveError: null,
   saveMessage: null,
@@ -78,6 +81,22 @@ export const fetchOwnerSalons = createAsyncThunk(
       };
     } catch (error) {
       return rejectWithValue(getErrorMessage(error, "Failed to load owner salons."));
+    }
+  }
+);
+
+export const createSalon = createAsyncThunk(
+  "salon/createSalon",
+  async ({ payload }, { rejectWithValue }) => {
+    try {
+      const { data } = await api.post("/owner/salons", payload);
+
+      return {
+        salon: data?.salon ?? null,
+        message: data?.message ?? "Salon created successfully.",
+      };
+    } catch (error) {
+      return rejectWithValue(getErrorMessage(error, "Failed to create salon."));
     }
   }
 );
@@ -280,6 +299,8 @@ const salonSlice = createSlice({
       state.selectedSalonId = action.payload ? String(action.payload) : null;
     },
     clearSalonFeedback(state) {
+      state.createError = null;
+      state.createMessage = null;
       state.saveError = null;
       state.saveMessage = null;
       state.deleteError = null;
@@ -320,6 +341,39 @@ const salonSlice = createSlice({
       .addCase(fetchOwnerSalons.rejected, (state, action) => {
         state.loading = false;
         state.error = action.payload || "Failed to load owner salons.";
+      })
+      .addCase(createSalon.pending, (state) => {
+        state.creating = true;
+        state.createError = null;
+        state.createMessage = null;
+      })
+      .addCase(createSalon.fulfilled, (state, action) => {
+        state.creating = false;
+        state.createMessage = action.payload.message;
+
+        const createdSalon = action.payload.salon;
+        if (!createdSalon) return;
+
+        const createdSalonId = String(createdSalon?.id ?? "");
+        const nextSalons = [
+          createdSalon,
+          ...state.salons.filter((salon) => String(salon?.id) !== createdSalonId),
+        ];
+
+        state.salons = nextSalons;
+
+        if (state.owner && Array.isArray(state.owner.salons)) {
+          state.owner.salons = [
+            createdSalon,
+            ...state.owner.salons.filter((salon) => String(salon?.id) !== createdSalonId),
+          ];
+        }
+
+        state.selectedSalonId = createdSalonId || state.selectedSalonId;
+      })
+      .addCase(createSalon.rejected, (state, action) => {
+        state.creating = false;
+        state.createError = action.payload || "Failed to create salon.";
       })
       .addCase(updateSalonGeneralInfo.pending, (state) => {
         state.saving = true;

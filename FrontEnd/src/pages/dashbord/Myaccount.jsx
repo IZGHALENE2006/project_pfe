@@ -10,7 +10,9 @@ const TITLES_BY_ROLE = {
     '/my-profile': 'Dashboard',
     '/my-profile/Dashboard': 'Dashboard',
     '/my-profile/salons': 'My Salons',
+    '/my-profile/salons/add': 'Add New Salon',
     '/my-profile/barbers': 'Barbers',
+    '/my-profile/offers': 'Job Offers',
     '/my-profile/reservations': 'Reservations',
   },
   freelancer: {
@@ -53,4 +55,3 @@ function AppContent() {
 export default function Myaccount() {
   return <AppContent />;
 }
-

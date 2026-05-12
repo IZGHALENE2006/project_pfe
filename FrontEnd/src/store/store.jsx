@@ -7,6 +7,7 @@ import salonReducer from "../slices/saloneSlice";
 import reservationReducer from "../slices/resirvationslice";
 import notificationReducer from "../slices/notificationSlice";
 import reviewReducer from "../slices/reviewSlice";
+import offersReducer from "../slices/offersSlice";
 import { toastMiddleware } from "../utils/toastMiddleware";
 
 export const store = configureStore({
@@ -19,6 +20,7 @@ export const store = configureStore({
     reservation: reservationReducer,
     notification: notificationReducer,
     review: reviewReducer,
+    offers: offersReducer,
   },
   middleware: (getDefaultMiddleware) =>
     getDefaultMiddleware().concat(toastMiddleware),

@@ -322,7 +322,7 @@ export default function Dashboard() {
 
           <button
             type="button"
-            onClick={() => navigate('/my-profile/salons')}
+            onClick={() => navigate('/my-profile/salons/add')}
             className="bg-primary/5 rounded-2xl border-2 border-dashed border-primary/20 flex flex-col items-center justify-center p-8 min-h-[350px] text-center hover:bg-primary/10 transition-colors group cursor-pointer"
           >
             <div className="w-16 h-16 bg-white rounded-full shadow-lg shadow-primary/5 flex items-center justify-center text-primary mb-4 group-hover:scale-110 transition-transform">
