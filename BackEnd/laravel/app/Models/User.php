@@ -12,6 +12,10 @@ use Illuminate\Contracts\Auth\MustVerifyEmail;
 
 class User extends Authenticatable implements MustVerifyEmail
 {
+    public const APPROVAL_PENDING = 'pending';
+    public const APPROVAL_APPROVED = 'approved';
+    public const APPROVAL_REJECTED = 'rejected';
+
     /** @use HasFactory<UserFactory> */
     use HasApiTokens, HasFactory, Notifiable;
 
@@ -31,6 +35,11 @@ class User extends Authenticatable implements MustVerifyEmail
         'cover_image',
         'provider',
         'email_verified_at',
+        'active',
+        'approval_status',
+        'reviewed_at',
+        'reviewed_by',
+        'rejection_reason',
     ];
 
     /**
@@ -53,6 +62,23 @@ class User extends Authenticatable implements MustVerifyEmail
         return [
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
+            'active' => 'boolean',
+            'reviewed_at' => 'datetime',
         ];
+    }
+
+    public function owner()
+    {
+        return $this->hasOne(Owner::class, 'user_id');
+    }
+
+    public function freelancer()
+    {
+        return $this->hasOne(Freelancer::class, 'user_id');
+    }
+
+    public function reviewer()
+    {
+        return $this->belongsTo(self::class, 'reviewed_by');
     }
 }

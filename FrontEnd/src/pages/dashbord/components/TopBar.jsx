@@ -1,8 +1,13 @@
 import { CalendarCheck, PlusCircle, Search, UserCircle } from 'lucide-react';
 import { useSelector } from 'react-redux';
-import { normalizeRole } from '../../../utils/dashboardPath';
+import { getEffectiveRole } from '../../../utils/dashboardPath';
 
 const COPY_BY_ROLE = {
+  superadmin: {
+    placeholder: 'Search all platform reservations...',
+    actionLabel: 'Open Super Admin',
+    ActionIcon: PlusCircle,
+  },
   owner: {
     placeholder: 'Search reservations, salons, or barbers...',
     actionLabel: 'Add Location',
@@ -21,8 +26,8 @@ const COPY_BY_ROLE = {
 };
 
 export default function TopBar({ title }) {
-  const role = normalizeRole(useSelector((state) => state.auth.user?.role));
-  const copy = COPY_BY_ROLE[role];
+  const role = getEffectiveRole(useSelector((state) => state.auth.user));
+  const copy = COPY_BY_ROLE[role] || COPY_BY_ROLE.client;
 
   return (
     <header className="h-16 border-b border-slate-100 bg-white/80 backdrop-blur-md sticky top-0 z-40 flex justify-between items-center px-8 w-full">
@@ -48,4 +53,3 @@ export default function TopBar({ title }) {
     </header>
   );
 }
-

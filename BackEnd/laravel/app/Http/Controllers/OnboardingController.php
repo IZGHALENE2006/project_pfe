@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Freelancer;
 use App\Models\Owner;
 use App\Models\Salon;
+use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
@@ -43,6 +44,15 @@ class OnboardingController extends Controller
             'role' => 'freelancer',
             'phone' => $validated['phone'],
         ];
+
+        $currentApprovalStatus = strtolower(trim((string) ($user->approval_status ?? '')));
+        if ($currentApprovalStatus !== User::APPROVAL_APPROVED) {
+            $userUpdatePayload['active'] = false;
+            $userUpdatePayload['approval_status'] = User::APPROVAL_PENDING;
+            $userUpdatePayload['reviewed_at'] = null;
+            $userUpdatePayload['reviewed_by'] = null;
+            $userUpdatePayload['rejection_reason'] = null;
+        }
 
         if (array_key_exists('cover_image', $validated)) {
             $userUpdatePayload['cover_image'] = $coverImage;
@@ -117,6 +127,15 @@ class OnboardingController extends Controller
             'phone' => $validated['phone'],
         ];
 
+        $currentApprovalStatus = strtolower(trim((string) ($user->approval_status ?? '')));
+        if ($currentApprovalStatus !== User::APPROVAL_APPROVED) {
+            $userUpdatePayload['active'] = false;
+            $userUpdatePayload['approval_status'] = User::APPROVAL_PENDING;
+            $userUpdatePayload['reviewed_at'] = null;
+            $userUpdatePayload['reviewed_by'] = null;
+            $userUpdatePayload['rejection_reason'] = null;
+        }
+
         if (array_key_exists('cover_image', $validated)) {
             $userUpdatePayload['cover_image'] = $coverImage;
         }
@@ -128,13 +147,31 @@ class OnboardingController extends Controller
             'profiles/owners'
         );
 
+        $existingOwner = Owner::query()
+            ->where('user_id', $user->id)
+            ->first();
+
+        $ownerPayload = [
+            'about' => $validated['about'] ?? null,
+            'certificates' => $validated['certificates'] ?? [],
+            'image_profile' => $profileImage,
+        ];
+
+        $shouldResetApproval = ! $existingOwner || $existingOwner->approval_status !== Owner::APPROVAL_APPROVED;
+
+        if ($shouldResetApproval) {
+            $ownerPayload = array_merge($ownerPayload, [
+                'active' => false,
+                'approval_status' => Owner::APPROVAL_PENDING,
+                'reviewed_at' => null,
+                'reviewed_by' => null,
+                'rejection_reason' => null,
+            ]);
+        }
+
         $owner = Owner::updateOrCreate(
             ['user_id' => $user->id],
-            [
-                'about' => $validated['about'] ?? null,
-                'certificates' => $validated['certificates'] ?? [],
-                'image_profile' => $profileImage,
-            ]
+            $ownerPayload
         );
 
         $salonPayload = $validated['salon'];
@@ -191,7 +228,9 @@ class OnboardingController extends Controller
         }
 
         return response()->json([
-            'message' => 'Owner onboarding saved successfully.',
+            'message' => $shouldResetApproval
+                ? 'Owner onboarding saved successfully. Your profile is pending super admin approval.'
+                : 'Owner onboarding saved successfully.',
             'user' => $user->fresh(),
             'owner' => $owner->fresh(),
             'salon' => $salon->fresh()->load(['openingHours', 'galleries']),

@@ -30,6 +30,31 @@ const normalizeText = (value) =>
 const normalizeLooseKey = (value) =>
   normalizeText(value).replace(/[^a-z0-9]/g, '');
 
+const normalizeApprovalStatus = (value) => String(value ?? '').trim().toLowerCase();
+
+const isApprovedEntity = (approvalStatus, activeValue) => {
+  const normalizedApproval = normalizeApprovalStatus(approvalStatus);
+  if (normalizedApproval) {
+    return normalizedApproval === 'approved';
+  }
+
+  if (typeof activeValue === 'boolean') {
+    return activeValue;
+  }
+
+  return true;
+};
+
+const isPubliclyVisibleOwner = (owner) =>
+  isApprovedEntity(owner?.approval_status, owner?.active) &&
+  isApprovedEntity(owner?.user?.approval_status, owner?.user?.active);
+
+const isPubliclyVisibleSalon = (salon) =>
+  isApprovedEntity(salon?.approval_status, salon?.active);
+
+const isPubliclyVisibleFreelancer = (freelancer) =>
+  isApprovedEntity(freelancer?.user?.approval_status, freelancer?.user?.active);
+
 const CITY_ALIAS_GROUPS = [
   ['laayoune', 'laayoun', 'layoune', 'laayun', 'el aaiun', 'el-aaiun', 'elaaiun', 'elaiun', 'aaiun'],
 ];
@@ -253,52 +278,56 @@ const buildSalonResults = (owners) => {
     return [];
   }
 
-  return owners.flatMap((owner) => {
-    const salons = Array.isArray(owner?.salons) ? owner.salons : [];
+  return owners
+    .filter((owner) => isPubliclyVisibleOwner(owner))
+    .flatMap((owner) => {
+      const salons = Array.isArray(owner?.salons)
+        ? owner.salons.filter((salon) => isPubliclyVisibleSalon(salon))
+        : [];
 
-    return salons.map((salon) => {
-      const services = Array.isArray(salon?.services) ? salon.services : [];
-      const serviceNames = toServiceNames(services);
-      const isOpenForBusiness = Boolean(
-        salon?.is_open_for_business ??
-        salon?.isOpenForBusiness ??
-        salon?.is_open ??
-        salon?.isOpen ??
-        true
-      );
-      const coordinates =
-        getValidCoordinates(salon?.latitude, salon?.longitude) ||
-        getValidCoordinates(salon?.lat, salon?.lng) ||
-        getValidCoordinates(salon?.location_latitude, salon?.location_longitude);
+      return salons.map((salon) => {
+        const services = Array.isArray(salon?.services) ? salon.services : [];
+        const serviceNames = toServiceNames(services);
+        const isOpenForBusiness = Boolean(
+          salon?.is_open_for_business ??
+          salon?.isOpenForBusiness ??
+          salon?.is_open ??
+          salon?.isOpen ??
+          true
+        );
+        const coordinates =
+          getValidCoordinates(salon?.latitude, salon?.longitude) ||
+          getValidCoordinates(salon?.lat, salon?.lng) ||
+          getValidCoordinates(salon?.location_latitude, salon?.location_longitude);
 
-      return {
-        id: `salon-${owner?.id ?? 'x'}-${salon?.id ?? 'x'}`,
-        type: 'salon',
-        name: salon?.salon_name || owner?.user?.name || 'Salon',
-        imageUrl: resolveMediaUrl(
-          salon?.cover_image || salon?.galleries?.[0]?.image || owner?.image_profile || owner?.user?.avatar || '',
-          DEFAULT_MEDIA_FALLBACK
-        ),
-        rating: getRatingLabel(salon?.average_rating ?? salon?.rating ?? owner?.average_rating ?? owner?.rating),
-        ratingValue: getNumericRating(salon?.average_rating ?? salon?.rating ?? owner?.average_rating ?? owner?.rating),
-        reviews: Number(salon?.reviews_count ?? owner?.reviews_count ?? 0) || 0,
-        tagline: owner?.user?.name ? `Owner: ${owner.user.name}` : '',
-        priceLevel: getPriceLevel(services),
-        location: salon?.city || 'Unknown city',
-        distance: salon?.address || 'Address unavailable',
-        services: serviceNames.length > 0 ? serviceNames : ['No services yet'],
-        isOpenForBusiness,
-        nextAvailable: isOpenForBusiness ? 'Open for booking' : 'Closed right now',
-        searchName: salon?.salon_name || '',
-        searchServices: serviceNames,
-        searchCity: salon?.city || '',
-        searchExtra: [salon?.address, owner?.user?.name],
-        latitude: coordinates?.latitude ?? null,
-        longitude: coordinates?.longitude ?? null,
-        to: owner?.id && salon?.id ? `/salon/${owner.id}/${salon.id}` : `/barber/${owner?.id ?? ''}`,
-      };
+        return {
+          id: `salon-${owner?.id ?? 'x'}-${salon?.id ?? 'x'}`,
+          type: 'salon',
+          name: salon?.salon_name || owner?.user?.name || 'Salon',
+          imageUrl: resolveMediaUrl(
+            salon?.cover_image || salon?.galleries?.[0]?.image || owner?.image_profile || owner?.user?.avatar || '',
+            DEFAULT_MEDIA_FALLBACK
+          ),
+          rating: getRatingLabel(salon?.average_rating ?? salon?.rating ?? owner?.average_rating ?? owner?.rating),
+          ratingValue: getNumericRating(salon?.average_rating ?? salon?.rating ?? owner?.average_rating ?? owner?.rating),
+          reviews: Number(salon?.reviews_count ?? owner?.reviews_count ?? 0) || 0,
+          tagline: owner?.user?.name ? `Owner: ${owner.user.name}` : '',
+          priceLevel: getPriceLevel(services),
+          location: salon?.city || 'Unknown city',
+          distance: salon?.address || 'Address unavailable',
+          services: serviceNames.length > 0 ? serviceNames : ['No services yet'],
+          isOpenForBusiness,
+          nextAvailable: isOpenForBusiness ? 'Open for booking' : 'Closed right now',
+          searchName: salon?.salon_name || '',
+          searchServices: serviceNames,
+          searchCity: salon?.city || '',
+          searchExtra: [salon?.address, owner?.user?.name],
+          latitude: coordinates?.latitude ?? null,
+          longitude: coordinates?.longitude ?? null,
+          to: owner?.id && salon?.id ? `/salon/${owner.id}/${salon.id}` : `/barber/${owner?.id ?? ''}`,
+        };
+      });
     });
-  });
 };
 
 const buildFreelancerResults = (freelancers) => {
@@ -306,34 +335,36 @@ const buildFreelancerResults = (freelancers) => {
     return [];
   }
 
-  return freelancers.map((freelancer) => {
-    const services = deriveFreelancerServices(freelancer);
-    const zones = Array.isArray(freelancer?.zones) ? freelancer.zones : [];
+  return freelancers
+    .filter((freelancer) => isPubliclyVisibleFreelancer(freelancer))
+    .map((freelancer) => {
+      const services = deriveFreelancerServices(freelancer);
+      const zones = Array.isArray(freelancer?.zones) ? freelancer.zones : [];
 
-    return {
-      id: `freelancer-${freelancer?.id ?? freelancer?.user?.id ?? 'x'}`,
-      type: 'freelancer',
-      name: freelancer?.user?.name || 'Freelancer',
-      imageUrl: resolveMediaUrl(
-        freelancer?.user?.cover_image || freelancer?.image_profile || freelancer?.user?.avatar || '',
-        DEFAULT_MEDIA_FALLBACK
-      ),
-      rating: getRatingLabel(freelancer?.average_rating ?? freelancer?.rating),
-      ratingValue: getNumericRating(freelancer?.average_rating ?? freelancer?.rating),
-      reviews: Number(freelancer?.reviews_count ?? 0) || 0,
-      tagline: freelancer?.description ? String(freelancer.description).slice(0, 70) : 'Mobile barber service',
-      priceLevel: '$$',
-      location: freelancer?.city || 'Unknown city',
-      distance: zones[0] || 'Mobile service',
-      services,
-      nextAvailable: 'Replies fast',
-      searchName: freelancer?.user?.name || '',
-      searchServices: services,
-      searchCity: freelancer?.city || '',
-      searchExtra: [freelancer?.description, ...zones],
-      to: freelancer?.id ? `/freelancer/${freelancer.id}` : '/freelancer',
-    };
-  });
+      return {
+        id: `freelancer-${freelancer?.id ?? freelancer?.user?.id ?? 'x'}`,
+        type: 'freelancer',
+        name: freelancer?.user?.name || 'Freelancer',
+        imageUrl: resolveMediaUrl(
+          freelancer?.user?.cover_image || freelancer?.image_profile || freelancer?.user?.avatar || '',
+          DEFAULT_MEDIA_FALLBACK
+        ),
+        rating: getRatingLabel(freelancer?.average_rating ?? freelancer?.rating),
+        ratingValue: getNumericRating(freelancer?.average_rating ?? freelancer?.rating),
+        reviews: Number(freelancer?.reviews_count ?? 0) || 0,
+        tagline: freelancer?.description ? String(freelancer.description).slice(0, 70) : 'Mobile barber service',
+        priceLevel: '$$',
+        location: freelancer?.city || 'Unknown city',
+        distance: zones[0] || 'Mobile service',
+        services,
+        nextAvailable: 'Replies fast',
+        searchName: freelancer?.user?.name || '',
+        searchServices: services,
+        searchCity: freelancer?.city || '',
+        searchExtra: [freelancer?.description, ...zones],
+        to: freelancer?.id ? `/freelancer/${freelancer.id}` : '/freelancer',
+      };
+    });
 };
 
 const matchesSearch = (item, query, city, selectedType) => {

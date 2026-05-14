@@ -13,6 +13,10 @@ const initialState = {
   items: [],
   loading: false,
   error: null,
+  offerDetails: null,
+  offerDetailsLoading: false,
+  offerDetailsError: null,
+  offerDetailsId: null,
   creating: false,
   updating: false,
   deleting: false,
@@ -22,6 +26,10 @@ const initialState = {
   createMessage: null,
   updateMessage: null,
   deleteMessage: null,
+  updatingDemande: false,
+  updatingDemandeId: null,
+  updatingDemandeError: null,
+  updateDemandeMessage: null,
 };
 
 export const fetchOwnerOffers = createAsyncThunk(
@@ -49,6 +57,21 @@ export const createOwnerOffer = createAsyncThunk(
       };
     } catch (error) {
       return rejectWithValue(getErrorMessage(error, 'Failed to create offer.'));
+    }
+  }
+);
+
+export const fetchOwnerOfferDetails = createAsyncThunk(
+  'offers/fetchOwnerOfferDetails',
+  async ({ offerId }, { rejectWithValue }) => {
+    try {
+      const { data } = await api.get(`/owner/offers/${offerId}`);
+      return {
+        offerId: String(offerId),
+        offer: data?.offer ?? null,
+      };
+    } catch (error) {
+      return rejectWithValue(getErrorMessage(error, 'Failed to load offer details.'));
     }
   }
 );
@@ -84,6 +107,29 @@ export const deleteOwnerOffer = createAsyncThunk(
   }
 );
 
+export const updateOwnerDemandeStatus = createAsyncThunk(
+  'offers/updateOwnerDemandeStatus',
+  async ({ offerId, demandeId, status }, { rejectWithValue }) => {
+    try {
+      const payload = {
+        status: String(status ?? '').trim().toLowerCase(),
+      };
+      const { data } = await api.patch(`/owner/offers/${offerId}/demandes/${demandeId}/status`, payload);
+
+      return {
+        offerId: String(offerId ?? ''),
+        demandeId: String(demandeId ?? ''),
+        status: payload.status,
+        offer: data?.offer ?? null,
+        demande: data?.demande ?? null,
+        message: data?.message ?? 'Application status updated successfully.',
+      };
+    } catch (error) {
+      return rejectWithValue(getErrorMessage(error, 'Failed to update application status.'));
+    }
+  }
+);
+
 const offersSlice = createSlice({
   name: 'offers',
   initialState,
@@ -95,6 +141,12 @@ const offersSlice = createSlice({
       state.createMessage = null;
       state.updateMessage = null;
       state.deleteMessage = null;
+    },
+    clearOfferDetails(state) {
+      state.offerDetails = null;
+      state.offerDetailsLoading = false;
+      state.offerDetailsError = null;
+      state.offerDetailsId = null;
     },
   },
   extraReducers: (builder) => {
@@ -110,6 +162,28 @@ const offersSlice = createSlice({
       .addCase(fetchOwnerOffers.rejected, (state, action) => {
         state.loading = false;
         state.error = action.payload || 'Failed to load offers.';
+      })
+      .addCase(fetchOwnerOfferDetails.pending, (state, action) => {
+        state.offerDetailsLoading = true;
+        state.offerDetailsError = null;
+        state.offerDetailsId = String(action.meta.arg?.offerId ?? '');
+      })
+      .addCase(fetchOwnerOfferDetails.fulfilled, (state, action) => {
+        state.offerDetailsLoading = false;
+        state.offerDetailsError = null;
+        state.offerDetails = action.payload.offer ?? null;
+        state.offerDetailsId = String(action.payload.offer?.id ?? action.payload.offerId ?? '');
+
+        const updatedOfferId = String(action.payload.offer?.id ?? '');
+        if (!updatedOfferId || !action.payload.offer) return;
+
+        state.items = state.items.map((offer) =>
+          String(offer?.id) === updatedOfferId ? { ...offer, ...(action.payload.offer ?? {}) } : offer
+        );
+      })
+      .addCase(fetchOwnerOfferDetails.rejected, (state, action) => {
+        state.offerDetailsLoading = false;
+        state.offerDetailsError = action.payload || 'Failed to load offer details.';
       })
       .addCase(createOwnerOffer.pending, (state) => {
         state.creating = true;
@@ -164,10 +238,66 @@ const offersSlice = createSlice({
       .addCase(deleteOwnerOffer.rejected, (state, action) => {
         state.deleting = false;
         state.deleteError = action.payload || 'Failed to delete offer.';
+      })
+      .addCase(updateOwnerDemandeStatus.pending, (state, action) => {
+        state.updatingDemande = true;
+        state.updatingDemandeId = String(action.meta.arg?.demandeId ?? '');
+        state.updatingDemandeError = null;
+        state.updateDemandeMessage = null;
+      })
+      .addCase(updateOwnerDemandeStatus.fulfilled, (state, action) => {
+        state.updatingDemande = false;
+        state.updatingDemandeId = null;
+        state.updatingDemandeError = null;
+        state.updateDemandeMessage = action.payload.message;
+
+        const updatedOffer = action.payload.offer;
+        const updatedOfferId = String(updatedOffer?.id ?? action.payload.offerId ?? '');
+
+        if (updatedOffer && updatedOfferId) {
+          state.items = state.items.map((offer) =>
+            String(offer?.id ?? '') === updatedOfferId ? { ...offer, ...updatedOffer } : offer
+          );
+
+          if (String(state.offerDetails?.id ?? '') === updatedOfferId) {
+            state.offerDetails = { ...(state.offerDetails ?? {}), ...updatedOffer };
+          }
+
+          state.offerDetailsId = updatedOfferId;
+          return;
+        }
+
+        const fallbackOfferId = String(action.payload.offerId ?? '');
+        const fallbackDemandeId = String(action.payload.demande?.id ?? action.payload.demandeId ?? '');
+        const fallbackStatus = String(action.payload.demande?.status ?? action.payload.status ?? '')
+          .trim()
+          .toLowerCase();
+
+        if (
+          fallbackOfferId &&
+          String(state.offerDetails?.id ?? '') === fallbackOfferId &&
+          fallbackDemandeId &&
+          Array.isArray(state.offerDetails?.demandes)
+        ) {
+          state.offerDetails = {
+            ...state.offerDetails,
+            demandes: state.offerDetails.demandes.map((demande) =>
+              String(demande?.id ?? '') === fallbackDemandeId
+                ? { ...demande, status: fallbackStatus || demande?.status }
+                : demande
+            ),
+          };
+        }
+      })
+      .addCase(updateOwnerDemandeStatus.rejected, (state, action) => {
+        state.updatingDemande = false;
+        state.updatingDemandeId = null;
+        state.updatingDemandeError = action.payload || 'Failed to update application status.';
+        state.updateDemandeMessage = null;
       });
   },
 });
 
-export const { clearOffersFeedback } = offersSlice.actions;
+export const { clearOffersFeedback, clearOfferDetails } = offersSlice.actions;
 
 export default offersSlice.reducer;

@@ -17,6 +17,10 @@ use Illuminate\Validation\Rules\Password;
 
 class AuthController extends Controller
 {
+    private const SUPER_ADMIN_EMAILS = [
+        'maehdimaehdi195@gmail.com',
+    ];
+
     public function register(Request $request): JsonResponse
     {
         $validated = $request->validate([
@@ -26,11 +30,15 @@ class AuthController extends Controller
             'role' => ['nullable', 'in:client,owner,freelancer'],
         ]);
 
+        $selectedRole = $validated['role'] ?? null;
+        $approvalPayload = $this->approvalPayloadForRegistration((string) $validated['email'], $selectedRole);
+
         $user = User::create([
             'name' => $validated['name'],
             'email' => $validated['email'],
             'password' => $validated['password'],
-            'role' => $validated['role'] ?? null,
+            'role' => $selectedRole,
+            ...$approvalPayload,
         ]);
 
         event(new Registered($user));
@@ -68,6 +76,7 @@ class AuthController extends Controller
         }
 
         $user = $this->syncRoleFromProfile($user);
+        $user = $this->syncUserApprovalStatus($user);
         $token = $user->createToken('auth_token')->plainTextToken;
 
         return response()->json([
@@ -131,6 +140,7 @@ class AuthController extends Controller
                 $user->save();
             }
         } else {
+            $approvalPayload = $this->approvalPayloadForRegistration((string) $email, null);
             $user = User::create([
                 'name' => $name ?: 'Google User',
                 'email' => $email,
@@ -139,10 +149,12 @@ class AuthController extends Controller
                 'provider' => 'google',
                 'avatar' => $avatar,
                 'email_verified_at' => $isEmailVerified ? now() : null,
+                ...$approvalPayload,
             ]);
         }
 
         $user = $this->syncRoleFromProfile($user);
+        $user = $this->syncUserApprovalStatus($user);
         $token = $user->createToken('auth_token')->plainTextToken;
 
         return response()->json([
@@ -155,6 +167,7 @@ class AuthController extends Controller
     public function me(Request $request): JsonResponse
     {
         $user = $this->syncRoleFromProfile($request->user());
+        $user = $this->syncUserApprovalStatus($user);
 
         return response()->json($user->fresh());
     }
@@ -173,9 +186,30 @@ class AuthController extends Controller
             ], 403);
         }
 
-        $user->update([
-            'role' => $validated['role'],
-        ]);
+        $selectedRole = (string) $validated['role'];
+        $payload = [
+            'role' => $selectedRole,
+        ];
+
+        if ($this->isClientRole($selectedRole)) {
+            $payload = array_merge($payload, [
+                'active' => true,
+                'approval_status' => User::APPROVAL_APPROVED,
+                'reviewed_at' => null,
+                'reviewed_by' => null,
+                'rejection_reason' => null,
+            ]);
+        } elseif (! $this->isSuperAdminEmail((string) $user->email)) {
+            $payload = array_merge($payload, [
+                'active' => false,
+                'approval_status' => User::APPROVAL_PENDING,
+                'reviewed_at' => null,
+                'reviewed_by' => null,
+                'rejection_reason' => null,
+            ]);
+        }
+
+        $user->update($payload);
 
         return response()->json([
             'message' => 'Role updated successfully.',
@@ -306,6 +340,79 @@ class AuthController extends Controller
 
         if ($resolvedRole) {
             $user->role = $resolvedRole;
+            $user->save();
+        }
+
+        return $user;
+    }
+
+    private function approvalPayloadForRegistration(string $email, ?string $role): array
+    {
+        if ($this->isSuperAdminEmail($email) || $this->isClientRole($role)) {
+            return [
+                'active' => true,
+                'approval_status' => User::APPROVAL_APPROVED,
+                'reviewed_at' => null,
+                'reviewed_by' => null,
+                'rejection_reason' => null,
+            ];
+        }
+
+        return [
+            'active' => false,
+            'approval_status' => User::APPROVAL_PENDING,
+            'reviewed_at' => null,
+            'reviewed_by' => null,
+            'rejection_reason' => null,
+        ];
+    }
+
+    private function isSuperAdminEmail(string $email): bool
+    {
+        $normalized = strtolower(trim($email));
+        if ($normalized === '') {
+            return false;
+        }
+
+        return in_array($normalized, self::SUPER_ADMIN_EMAILS, true);
+    }
+
+    private function isClientRole(?string $role): bool
+    {
+        return strtolower(trim((string) $role)) === 'client';
+    }
+
+    private function syncUserApprovalStatus(User $user): User
+    {
+        if ($this->isSuperAdminEmail((string) $user->email)) {
+            if (! $user->active || strtolower(trim((string) $user->approval_status)) !== User::APPROVAL_APPROVED) {
+                $user->active = true;
+                $user->approval_status = User::APPROVAL_APPROVED;
+                $user->reviewed_at = null;
+                $user->reviewed_by = null;
+                $user->rejection_reason = null;
+                $user->save();
+            }
+
+            return $user;
+        }
+
+        if ($this->isClientRole($user->role)) {
+            if (! $user->active || strtolower(trim((string) $user->approval_status)) !== User::APPROVAL_APPROVED || $user->reviewed_at || $user->reviewed_by || $user->rejection_reason) {
+                $user->active = true;
+                $user->approval_status = User::APPROVAL_APPROVED;
+                $user->reviewed_at = null;
+                $user->reviewed_by = null;
+                $user->rejection_reason = null;
+                $user->save();
+            }
+
+            return $user;
+        }
+
+        $currentStatus = strtolower(trim((string) $user->approval_status));
+        if ($currentStatus !== User::APPROVAL_PENDING && $currentStatus !== User::APPROVAL_APPROVED && $currentStatus !== User::APPROVAL_REJECTED) {
+            $user->approval_status = $user->active ? User::APPROVAL_APPROVED : User::APPROVAL_PENDING;
             $user->save();
         }
 

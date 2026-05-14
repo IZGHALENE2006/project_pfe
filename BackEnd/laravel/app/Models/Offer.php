@@ -8,6 +8,7 @@ class Offer extends Model
 {
     protected $fillable = [
         'owner_id',
+        'salon_id',
         'title',
         'description',
         'city',
@@ -28,7 +29,12 @@ class Offer extends Model
 
     public function owner()
     {
-        return $this->belongsTo(Owner::class, 'owner_id');
+        return $this->belongsTo(User::class, 'owner_id');
+    }
+
+    public function salon()
+    {
+        return $this->belongsTo(Salon::class);
     }
 
     public function demandes()

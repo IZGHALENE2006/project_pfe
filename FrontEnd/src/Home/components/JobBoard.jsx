@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Briefcase, ChevronDown, Clock, MapPin, Search } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
 import api from '../../services/api';
 import { ensureCityOption } from '../../utils/moroccoCities';
 
@@ -34,16 +35,18 @@ const getInitials = (title) => {
   return `${parts[0][0] ?? ''}${parts[1][0] ?? ''}`.toUpperCase();
 };
 
-function JobBoardCard({ offer, index }) {
+function JobBoardCard({ offer, index, onView }) {
   const isOpen = normalizeStatus(offer?.status) !== 'closed';
   const title = String(offer?.title ?? '').trim() || 'Untitled Offer';
-  const city = String(offer?.city ?? '').trim();
-  const address = String(offer?.address ?? '').trim();
+  const salonName = String(offer?.salon?.salon_name ?? '').trim() || 'Salon Opportunity';
+  const city = String(offer?.salon?.city ?? offer?.city ?? '').trim();
+  const address = String(offer?.salon?.address ?? offer?.address ?? '').trim();
   const location = [address, city].filter(Boolean).join(', ') || 'Location not specified';
   const salary = formatSalary(offer?.salary);
   const experience = String(offer?.experience ?? '').trim() || 'Experience not specified';
   const schedule = String(offer?.work_hours ?? '').trim() || 'Schedule not specified';
   const contractType = String(offer?.contract_type ?? '').trim() || 'Not specified';
+  const applicationsCount = parseCount(offer?.demandes_count);
   const tags = Array.isArray(offer?.skills)
     ? offer.skills.map((item) => String(item ?? '').trim()).filter(Boolean)
     : [];
@@ -65,7 +68,7 @@ function JobBoardCard({ offer, index }) {
             <h3 className="font-display font-semibold text-xl text-on-surface group-hover:text-primary transition-colors">
               {title}
             </h3>
-            <p className="text-sm text-on-surface-variant">{city || 'City not specified'}</p>
+            <p className="text-sm text-on-surface-variant">{salonName}</p>
           </div>
         </div>
         <span
@@ -111,15 +114,23 @@ function JobBoardCard({ offer, index }) {
         <span className="px-3 py-1 rounded text-xs font-semibold bg-primary/10 text-primary">
           {contractType}
         </span>
-        <span className="text-xs font-semibold text-on-surface-variant">
-          {parseCount(offer?.demandes_count)} applications
-        </span>
+        <button
+          type="button"
+          onClick={() => onView?.(offer?.id, offer)}
+          className="px-4 py-2 rounded-lg bg-primary text-white text-xs font-semibold hover:bg-[#003f9b] transition-colors"
+        >
+          View Offer
+        </button>
       </div>
+      <span className="mt-3 block text-xs font-semibold text-on-surface-variant">
+        {applicationsCount} applications
+      </span>
     </motion.div>
   );
 }
 
 export default function JobBoard() {
+  const navigate = useNavigate();
   const [offers, setOffers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -168,14 +179,16 @@ export default function JobBoard() {
 
     return (Array.isArray(offers) ? offers : []).filter((offer) => {
       const title = String(offer?.title ?? '').toLowerCase();
-      const city = String(offer?.city ?? '').toLowerCase();
-      const address = String(offer?.address ?? '').toLowerCase();
+      const salonName = String(offer?.salon?.salon_name ?? '').toLowerCase();
+      const city = String(offer?.salon?.city ?? offer?.city ?? '').toLowerCase();
+      const address = String(offer?.salon?.address ?? offer?.address ?? '').toLowerCase();
       const contractType = String(offer?.contract_type ?? '').toLowerCase();
       const experience = String(offer?.experience ?? '').toLowerCase();
 
       const matchesSearch =
         !normalizedSearch ||
         title.includes(normalizedSearch) ||
+        salonName.includes(normalizedSearch) ||
         city.includes(normalizedSearch) ||
         address.includes(normalizedSearch);
 
@@ -188,6 +201,12 @@ export default function JobBoard() {
       return matchesSearch && matchesCity && matchesContract && matchesExperience;
     });
   }, [cityFilter, contractFilter, experienceFilter, offers, searchValue]);
+
+  const handleViewOffer = (offerId, offer) => {
+    const id = String(offerId ?? '').trim();
+    if (!id) return;
+    navigate(`/offer/${id}`, { state: { offer } });
+  };
 
   return (
     <div className="p-8 space-y-8 max-w-[1400px] mx-auto">
@@ -306,7 +325,12 @@ export default function JobBoard() {
       ) : (
         <section className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-8">
           {filteredOffers.map((offer, index) => (
-            <JobBoardCard key={String(offer?.id ?? index)} offer={offer} index={index} />
+            <JobBoardCard
+              key={String(offer?.id ?? index)}
+              offer={offer}
+              index={index}
+              onView={handleViewOffer}
+            />
           ))}
         </section>
       )}

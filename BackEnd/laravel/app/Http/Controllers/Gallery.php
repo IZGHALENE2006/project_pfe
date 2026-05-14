@@ -21,6 +21,12 @@ class Gallery extends Controller
             ], 403);
         }
 
+        if (! $this->isSalonApprovedForManagement($salon)) {
+            return response()->json([
+                'message' => 'This salon is pending super admin approval. You can manage gallery after approval.',
+            ], 403);
+        }
+
         $validated = $request->validate([
             'image' => ['required', 'file', 'image', 'max:5120'],
         ]);
@@ -47,6 +53,12 @@ class Gallery extends Controller
             ], 403);
         }
 
+        if (! $this->isSalonApprovedForManagement($salon)) {
+            return response()->json([
+                'message' => 'This salon is pending super admin approval. You can manage gallery after approval.',
+            ], 403);
+        }
+
         if ((int) $gallery->salon_id !== (int) $salon->id) {
             return response()->json([
                 'message' => 'Gallery photo not found in this salon.',
@@ -70,5 +82,14 @@ class Gallery extends Controller
             'message' => 'Gallery photo deleted successfully.',
         ]);
     }
-}
 
+    private function isSalonApprovedForManagement(Salon $salon): bool
+    {
+        $status = strtolower(trim((string) ($salon->approval_status ?? '')));
+        if ($status !== '') {
+            return $status === Salon::APPROVAL_APPROVED && (bool) $salon->active;
+        }
+
+        return isset($salon->active) ? (bool) $salon->active : true;
+    }
+}

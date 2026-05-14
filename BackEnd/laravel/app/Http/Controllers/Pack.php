@@ -24,6 +24,12 @@ class Pack extends Controller
             ], 403);
         }
 
+        if (! $this->isSalonApprovedForManagement($salon)) {
+            return response()->json([
+                'message' => 'This salon is pending super admin approval. You can manage packages after approval.',
+            ], 403);
+        }
+
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'price' => ['required', 'numeric', 'min:0'],
@@ -86,6 +92,12 @@ class Pack extends Controller
         if (! $owner || (int) $salon->owner_id !== (int) $owner->id) {
             return response()->json([
                 'message' => 'You are not authorized to update packages in this salon.',
+            ], 403);
+        }
+
+        if (! $this->isSalonApprovedForManagement($salon)) {
+            return response()->json([
+                'message' => 'This salon is pending super admin approval. You can manage packages after approval.',
             ], 403);
         }
 
@@ -181,6 +193,12 @@ class Pack extends Controller
             ], 403);
         }
 
+        if (! $this->isSalonApprovedForManagement($salon)) {
+            return response()->json([
+                'message' => 'This salon is pending super admin approval. You can manage packages after approval.',
+            ], 403);
+        }
+
         if ((int) $pack->salon_id !== (int) $salon->id) {
             return response()->json([
                 'message' => 'Package not found in this salon.',
@@ -199,5 +217,15 @@ class Pack extends Controller
         return response()->json([
             'message' => 'Package deleted successfully.',
         ]);
+    }
+
+    private function isSalonApprovedForManagement(Salon $salon): bool
+    {
+        $status = strtolower(trim((string) ($salon->approval_status ?? '')));
+        if ($status !== '') {
+            return $status === Salon::APPROVAL_APPROVED && (bool) $salon->active;
+        }
+
+        return isset($salon->active) ? (bool) $salon->active : true;
     }
 }

@@ -12,9 +12,10 @@ import {
   markNotificationAsRead,
 } from "../../slices/notificationSlice";
 import { resolveMediaUrl } from "../../utils/mediaUrl";
-import { getDashboardHomeByRole } from "../../utils/dashboardPath";
+import { getDashboardHomeByUser, getEffectiveRole, isApprovedUser, isSuperAdminUser } from "../../utils/dashboardPath";
 
 const ROLE_LABELS = {
+  superadmin: "Super Admin",
   owner: "Owner",
   freelancer: "Freelancer",
   client: "Client",
@@ -76,16 +77,20 @@ export default function Header() {
   const notificationMenuRef = useRef(null);
 
   const isLoggedIn = Boolean(token || isAuthenticated);
+  const isSuperAdmin = isSuperAdminUser(user);
+  const effectiveRole = getEffectiveRole(user);
   const dashboardPath = !isLoggedIn
     ? "/login"
     : !user?.email_verified_at
       ? "/verify-email"
-      : !user?.role
+      : !user?.role && !isSuperAdmin
         ? "/choice-role"
-        : getDashboardHomeByRole(user.role);
+        : !isApprovedUser(user)
+          ? "/pending-approval"
+        : getDashboardHomeByUser(user);
   const jobBoardPath = "/offer";
   const displayName = user?.name?.trim() || "My Profile";
-  const roleLabel = ROLE_LABELS[user?.role] || "Member";
+  const roleLabel = ROLE_LABELS[effectiveRole] || "Member";
   const avatarUrl = resolveMediaUrl(user?.avatar || "", "");
   const profileInitial = displayName.charAt(0).toUpperCase();
 

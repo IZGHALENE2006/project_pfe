@@ -14,6 +14,15 @@ const parseCount = (value) => {
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
 };
 
+const normalizeApprovalStatus = (value) => {
+  const normalized = String(value ?? '').trim().toLowerCase();
+  if (normalized === 'approved' || normalized === 'pending' || normalized === 'rejected') {
+    return normalized;
+  }
+
+  return 'approved';
+};
+
 export default function MangerSalon() {
   const dispatch = useDispatch();
   const navigate = useNavigate();
@@ -50,7 +59,14 @@ export default function MangerSalon() {
         ? salon.services.length
         : parseCount(salon?.services_count ?? salon?.servicesCount);
 
+      const approvalStatus = normalizeApprovalStatus(salon?.approval_status);
       const isOpen = Boolean(salon?.is_open_for_business ?? salon?.isOpenForBusiness ?? true);
+      const isApproved = approvalStatus === 'approved';
+      const statusLabel = approvalStatus === 'pending'
+        ? 'Pending Approval'
+        : approvalStatus === 'rejected'
+          ? 'Rejected'
+          : (isOpen ? 'Active' : 'Closed');
 
       return {
         key: salon?.id ?? `${salon?.salon_name || 'salon'}-${index}`,
@@ -63,7 +79,12 @@ export default function MangerSalon() {
         image,
         barbers,
         services,
-        status: isOpen ? 'Active' : 'Closed',
+        status: statusLabel,
+        canManage: isApproved,
+        manageLabel: isApproved ? 'Manage Salon' : 'Pending Approval',
+        manageDisabledReason: isApproved
+          ? ''
+          : 'You can manage this salon after super admin approval.',
       };
     });
   }, [owner, ownerSalons]);
@@ -170,7 +191,7 @@ export default function MangerSalon() {
             <SalonCard
               {...salon}
               onManageClick={
-                salon.ownerId && salon.salonId
+                salon.canManage && salon.ownerId && salon.salonId
                   ? () => navigate(`/my-profile/salons/edit/${salon.ownerId}/${salon.salonId}`)
                   : undefined
               }

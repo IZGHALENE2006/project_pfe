@@ -22,6 +22,12 @@ class Services extends Controller
             ], 403);
         }
 
+        if (! $this->isSalonApprovedForManagement($salon)) {
+            return response()->json([
+                'message' => 'This salon is pending super admin approval. You can manage services after approval.',
+            ], 403);
+        }
+
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'price' => ['required', 'numeric', 'min:0'],
@@ -49,6 +55,12 @@ class Services extends Controller
         if (! $owner || (int) $salon->owner_id !== (int) $owner->id) {
             return response()->json([
                 'message' => 'You are not authorized to update services in this salon.',
+            ], 403);
+        }
+
+        if (! $this->isSalonApprovedForManagement($salon)) {
+            return response()->json([
+                'message' => 'This salon is pending super admin approval. You can manage services after approval.',
             ], 403);
         }
 
@@ -90,6 +102,12 @@ class Services extends Controller
             ], 403);
         }
 
+        if (! $this->isSalonApprovedForManagement($salon)) {
+            return response()->json([
+                'message' => 'This salon is pending super admin approval. You can manage services after approval.',
+            ], 403);
+        }
+
         if ((int) $service->salon_id !== (int) $salon->id) {
             return response()->json([
                 'message' => 'Service not found in this salon.',
@@ -108,5 +126,15 @@ class Services extends Controller
         return response()->json([
             'message' => 'Service deleted successfully.',
         ]);
+    }
+
+    private function isSalonApprovedForManagement(Salon $salon): bool
+    {
+        $status = strtolower(trim((string) ($salon->approval_status ?? '')));
+        if ($status !== '') {
+            return $status === Salon::APPROVAL_APPROVED && (bool) $salon->active;
+        }
+
+        return isset($salon->active) ? (bool) $salon->active : true;
     }
 }

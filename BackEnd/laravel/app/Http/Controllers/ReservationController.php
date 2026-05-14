@@ -11,6 +11,7 @@ use App\Models\Service;
 use App\Notifications\ClientReservationStatusUpdatedNotification;
 use App\Notifications\OwnerReservationCreatedNotification;
 use App\Notifications\ProviderReservationCancelledNotification;
+use App\Notifications\ReservationQueueTurnReminderNotification;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -20,6 +21,9 @@ use Illuminate\Validation\Rule;
 class ReservationController extends Controller
 {
     private const FREELANCER_TARGET_OFFSET = 1000000000;
+    private const SUPER_ADMIN_EMAILS = [
+        'maehdimaehdi195@gmail.com',
+    ];
 
     /**
      * @var array<int, Freelancer|null>
@@ -29,9 +33,10 @@ class ReservationController extends Controller
     public function myReservations(Request $request): JsonResponse
     {
         $user = $request->user();
-        $role = strtolower(trim((string) ($user?->role ?? 'client')));
+        $role = $this->resolveReservationRole($user);
 
         $reservations = match ($role) {
+            'superadmin' => $this->getAllReservations(),
             'owner' => $this->getOwnerReservations((int) $user?->id),
             'freelancer' => $this->getFreelancerReservations((int) $user?->id),
             'client' => $this->getClientReservations((int) $user?->id),
@@ -46,11 +51,11 @@ class ReservationController extends Controller
     public function updateStatus(Request $request, Reservation $reservation): JsonResponse
     {
         $user = $request->user();
-        $role = strtolower(trim((string) ($user?->role ?? '')));
+        $role = $this->resolveReservationRole($user);
 
-        if (! in_array($role, ['owner', 'freelancer', 'client'], true)) {
+        if (! in_array($role, ['owner', 'freelancer', 'client', 'superadmin'], true)) {
             return response()->json([
-                'message' => 'Only owners, freelancers, and clients can update reservation status.',
+                'message' => 'Only owners, freelancers, clients, and super admins can update reservation status.',
             ], 403);
         }
 
@@ -79,6 +84,16 @@ class ReservationController extends Controller
             }
         }
 
+        if (in_array($role, ['owner', 'freelancer', 'superadmin'], true)) {
+            $currentStatus = strtolower(trim((string) ($reservation->status ?? 'pending')));
+            if ($currentStatus === 'completed' && $validated['status'] !== 'cancelled') {
+                return response()->json([
+                    'message' => 'Completed reservations can only be cancelled.',
+                ], 422);
+            }
+        }
+
+        $previousStatus = strtolower(trim((string) ($reservation->status ?? 'pending')));
         $reservation->status = $validated['status'];
         $reservation->save();
 
@@ -117,6 +132,8 @@ class ReservationController extends Controller
             }
         }
 
+        $this->notifyClientWhenTurnIsClose($freshReservation, $previousStatus);
+
         return response()->json([
             'message' => 'Reservation status updated successfully.',
             'reservation' => $reservationResource,
@@ -125,6 +142,12 @@ class ReservationController extends Controller
 
     public function store(Request $request, Salon $salon): JsonResponse
     {
+        if (! $this->isSalonBookable($salon)) {
+            return response()->json([
+                'message' => 'This salon is not available for booking yet.',
+            ], 422);
+        }
+
         $validated = $request->validate([
             'target_type' => ['required', Rule::in(['service', 'pack'])],
             'target_id' => ['required', 'integer', 'min:1'],
@@ -162,35 +185,8 @@ class ReservationController extends Controller
             ], 422);
         }
 
-        // One salon can only accept one reservation slot at the same time,
-        // regardless of the selected service/pack.
-        $isSlotTaken = Reservation::query()
-            ->whereDate('date', $reservationDate)
-            ->where('time', $reservationTime)
+        $isSlotTaken = $this->salonSlotReservationsQuery((int) $salon->id, $reservationDate, $reservationTime)
             ->whereIn('status', ['pending', 'accepted'])
-            ->where(function ($query) use ($salon) {
-                $query
-                    ->where(function ($serviceQuery) use ($salon) {
-                        $serviceQuery
-                            ->where('target_type', 'service')
-                            ->whereIn(
-                                'target_id',
-                                Service::query()
-                                    ->where('salon_id', $salon->id)
-                                    ->select('id')
-                            );
-                    })
-                    ->orWhere(function ($packQuery) use ($salon) {
-                        $packQuery
-                            ->where('target_type', 'pack')
-                            ->whereIn(
-                                'target_id',
-                                Pack::query()
-                                    ->where('salon_id', $salon->id)
-                                    ->select('id')
-                            );
-                    });
-            })
             ->exists();
 
         if ($isSlotTaken) {
@@ -370,8 +366,19 @@ class ReservationController extends Controller
         return $records->map(fn (Reservation $reservation) => $this->toReservationResource($reservation, 'freelancer'))->values();
     }
 
+    private function getAllReservations()
+    {
+        $records = $this->reservationsBaseQuery()->get();
+
+        return $records->map(fn (Reservation $reservation) => $this->toReservationResource($reservation, 'superadmin'))->values();
+    }
+
     private function userCanManageReservation(string $role, int $userId, Reservation $reservation): bool
     {
+        if ($role === 'superadmin') {
+            return true;
+        }
+
         if ($role === 'owner') {
             return $this->ownerCanManageReservation($userId, $reservation);
         }
@@ -481,10 +488,10 @@ class ReservationController extends Controller
         $freelancerUser = $freelancer?->user;
         $salon = $service?->salon ?? $pack?->salon;
         $ownerUser = $salon?->owner?->user;
-        $counterpart = in_array($viewerRole, ['owner', 'freelancer'], true)
+        $counterpart = in_array($viewerRole, ['owner', 'freelancer', 'superadmin'], true)
             ? $reservation->client
             : ($isFreelancerReservation ? $freelancerUser : $ownerUser);
-        $counterpartAvatar = in_array($viewerRole, ['owner', 'freelancer'], true)
+        $counterpartAvatar = in_array($viewerRole, ['owner', 'freelancer', 'superadmin'], true)
             ? ($reservation->client?->avatar ?? null)
             : ($isFreelancerReservation
                 ? ($freelancer?->image_profile ?: $freelancerUser?->avatar)
@@ -616,6 +623,153 @@ class ReservationController extends Controller
         $salon = $service?->salon ?? $pack?->salon;
 
         return $salon?->owner?->user;
+    }
+
+    private function notifyClientWhenTurnIsClose(?Reservation $updatedReservation, string $previousStatus): void
+    {
+        if (! $updatedReservation) {
+            return;
+        }
+
+        $currentStatus = strtolower(trim((string) ($updatedReservation->status ?? 'pending')));
+        if (! $this->isQueueActiveStatus($previousStatus) || $this->isQueueActiveStatus($currentStatus)) {
+            return;
+        }
+
+        $updatedTime = $this->toTimeString($updatedReservation->time);
+        $nextClients = $this->sameQueueActiveReservationsQuery($updatedReservation)
+            ->with('client:id,name,email')
+            ->orderBy('time')
+            ->orderBy('id')
+            ->get();
+
+        if ($nextClients->count() < 2) {
+            return;
+        }
+
+        /** @var Reservation|null $candidate */
+        $candidate = $nextClients->values()->get(1);
+        $candidateClient = $candidate?->client;
+        if (! $candidate || ! $candidateClient) {
+            return;
+        }
+
+        $candidateTime = $this->toTimeString($candidate->time);
+        if ($updatedTime && $candidateTime && strcmp($candidateTime, $updatedTime) <= 0) {
+            return;
+        }
+
+        $candidateFull = $this->reservationsBaseQuery()
+            ->where('id', $candidate->id)
+            ->first() ?? $candidate;
+        $candidateResource = $this->toReservationResource($candidateFull, 'client');
+        $providerName = data_get($candidateResource, 'salon.name')
+            ?? data_get($candidateResource, 'freelancer.name')
+            ?? 'Provider';
+
+        $candidateClient->notify(new ReservationQueueTurnReminderNotification([
+            'reservation_id' => $candidate->id,
+            'salon_name' => $providerName,
+            'target_name' => $candidateResource['target_name'] ?? 'Reservation',
+            'date' => $candidateResource['date'] ?? '',
+            'time' => $candidateResource['time'] ?? '',
+            'remaining_before_turn' => 1,
+        ]));
+    }
+
+    private function isQueueActiveStatus(?string $status): bool
+    {
+        $normalized = strtolower(trim((string) $status));
+
+        return in_array($normalized, ['pending', 'accepted'], true);
+    }
+
+    private function sameQueueActiveReservationsQuery(Reservation $reservation)
+    {
+        $date = $this->toDateString($reservation->date);
+        if (! $date) {
+            return Reservation::query()->whereRaw('1 = 0');
+        }
+
+        if ($this->isFreelancerReservation($reservation)) {
+            return Reservation::query()
+                ->where('target_type', 'pack')
+                ->where('target_id', (int) $reservation->target_id)
+                ->whereDate('date', $date)
+                ->whereIn('status', ['pending', 'accepted']);
+        }
+
+        $salonId = $this->resolveSalonIdForReservation($reservation);
+        if ($salonId === null) {
+            return Reservation::query()->whereRaw('1 = 0');
+        }
+
+        return $this->salonDateReservationsQuery($salonId, $date)
+            ->whereIn('status', ['pending', 'accepted']);
+    }
+
+    private function resolveSalonIdForReservation(Reservation $reservation): ?int
+    {
+        $targetType = strtolower(trim((string) $reservation->target_type));
+
+        if ($targetType === 'service') {
+            $service = $reservation->relationLoaded('service')
+                ? $reservation->service
+                : Service::query()
+                    ->select(['id', 'salon_id'])
+                    ->where('id', (int) $reservation->target_id)
+                    ->first();
+
+            return $service?->salon_id ? (int) $service->salon_id : null;
+        }
+
+        if ($targetType === 'pack') {
+            $pack = $reservation->relationLoaded('pack')
+                ? $reservation->pack
+                : Pack::query()
+                    ->select(['id', 'salon_id'])
+                    ->where('id', (int) $reservation->target_id)
+                    ->first();
+
+            return $pack?->salon_id ? (int) $pack->salon_id : null;
+        }
+
+        return null;
+    }
+
+    private function salonSlotReservationsQuery(int $salonId, string $reservationDate, string $reservationTime)
+    {
+        return $this->salonDateReservationsQuery($salonId, $reservationDate)
+            ->where('time', $reservationTime);
+    }
+
+    private function salonDateReservationsQuery(int $salonId, string $reservationDate)
+    {
+        return Reservation::query()
+            ->whereDate('date', $reservationDate)
+            ->where(function (Builder $query) use ($salonId) {
+                $query
+                    ->where(function (Builder $serviceQuery) use ($salonId) {
+                        $serviceQuery
+                            ->where('target_type', 'service')
+                            ->whereIn(
+                                'target_id',
+                                Service::query()
+                                    ->where('salon_id', $salonId)
+                                    ->select('id')
+                            );
+                    })
+                    ->orWhere(function (Builder $packQuery) use ($salonId) {
+                        $packQuery
+                            ->where('target_type', 'pack')
+                            ->whereIn(
+                                'target_id',
+                                Pack::query()
+                                    ->where('salon_id', $salonId)
+                                    ->select('id')
+                            );
+                    });
+            });
     }
 
     private function toDateString($value): ?string
@@ -756,5 +910,41 @@ class ReservationController extends Controller
         }
 
         return ($hour * 3600) + ($minute * 60) + $second;
+    }
+
+    private function resolveReservationRole($user): string
+    {
+        if (! $user) {
+            return 'client';
+        }
+
+        if ($this->isSuperAdminEmail((string) ($user->email ?? ''))) {
+            return 'superadmin';
+        }
+
+        $role = strtolower(trim((string) ($user->role ?? 'client')));
+
+        return in_array($role, ['owner', 'freelancer', 'client'], true) ? $role : 'client';
+    }
+
+    private function isSuperAdminEmail(string $email): bool
+    {
+        $normalized = strtolower(trim($email));
+
+        return $normalized !== '' && in_array($normalized, self::SUPER_ADMIN_EMAILS, true);
+    }
+
+    private function isSalonBookable(Salon $salon): bool
+    {
+        $approvalStatus = strtolower(trim((string) ($salon->approval_status ?? '')));
+        if ($approvalStatus !== '') {
+            return $approvalStatus === Salon::APPROVAL_APPROVED && (bool) $salon->active;
+        }
+
+        if (isset($salon->active)) {
+            return (bool) $salon->active;
+        }
+
+        return true;
     }
 }

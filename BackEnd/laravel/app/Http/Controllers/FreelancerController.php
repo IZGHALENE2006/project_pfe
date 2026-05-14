@@ -3,6 +3,8 @@
 namespace App\Http\Controllers;
 
 use App\Models\Freelancer;
+use App\Models\User;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
@@ -11,15 +13,39 @@ use Illuminate\Validation\Rule;
 
 class FreelancerController extends Controller
 {
+    private const SUPER_ADMIN_EMAILS = [
+        'maehdimaehdi195@gmail.com',
+    ];
+
     /**
      * Display a listing of freelancer profiles.
      */
-    public function index(): JsonResponse
+    public function index(Request $request): JsonResponse
     {
+        $authUser = $request->user() ?: auth('sanctum')->user();
+        $isSuperAdmin = $this->isSuperAdminUser($authUser?->email);
+        $isPublicVisibility = strtolower(trim((string) $request->query('visibility', ''))) === 'public';
+
         $freelancers = Freelancer::query()
             ->with([
-                'user:id,name,email,phone,avatar,cover_image,role',
+                'user:id,name,email,phone,avatar,cover_image,role,active,approval_status,reviewed_at',
             ])
+            ->when(! $isSuperAdmin, function (Builder $query) use ($authUser, $isPublicVisibility) {
+                $query->whereHas('user', function (Builder $userQuery) use ($authUser, $isPublicVisibility) {
+                    $userQuery->where(function (Builder $visibilityQuery) use ($authUser, $isPublicVisibility) {
+                        $visibilityQuery
+                            ->where(function (Builder $approvedQuery) {
+                                $approvedQuery
+                                    ->where('active', true)
+                                    ->where('approval_status', User::APPROVAL_APPROVED);
+                            });
+
+                        if (! $isPublicVisibility && $authUser) {
+                            $visibilityQuery->orWhere('id', $authUser->id);
+                        }
+                    });
+                });
+            })
             ->latest()
             ->get();
 
@@ -47,7 +73,7 @@ class FreelancerController extends Controller
 
         return response()->json([
             'freelancer' => $freelancer->fresh()->load([
-                'user:id,name,email,phone,avatar,cover_image,role,provider,google_id',
+                'user:id,name,email,phone,avatar,cover_image,role,provider,google_id,active,approval_status,reviewed_at',
             ]),
         ]);
     }
@@ -119,6 +145,16 @@ class FreelancerController extends Controller
                 'profiles/covers'
             );
         }
+
+        $currentApprovalStatus = strtolower(trim((string) ($user->approval_status ?? '')));
+        if ($currentApprovalStatus !== User::APPROVAL_APPROVED) {
+            $userPayload['active'] = false;
+            $userPayload['approval_status'] = User::APPROVAL_PENDING;
+            $userPayload['reviewed_at'] = null;
+            $userPayload['reviewed_by'] = null;
+            $userPayload['rejection_reason'] = null;
+        }
+
         if (! empty($userPayload)) {
             $user->update($userPayload);
         }
@@ -159,7 +195,7 @@ class FreelancerController extends Controller
         return response()->json([
             'message' => 'Freelancer profile updated successfully.',
             'freelancer' => $freelancer->fresh()->load([
-                'user:id,name,email,phone,avatar,cover_image,role,provider,google_id',
+                'user:id,name,email,phone,avatar,cover_image,role,provider,google_id,active,approval_status,reviewed_at',
             ]),
             'user' => $user->fresh(),
         ]);
@@ -216,5 +252,15 @@ class FreelancerController extends Controller
         Storage::disk('public')->put($path, $decoded);
 
         return Storage::url($path);
+    }
+
+    private function isSuperAdminUser(?string $email): bool
+    {
+        $normalized = strtolower(trim((string) $email));
+        if ($normalized === '') {
+            return false;
+        }
+
+        return in_array($normalized, self::SUPER_ADMIN_EMAILS, true);
     }
 }

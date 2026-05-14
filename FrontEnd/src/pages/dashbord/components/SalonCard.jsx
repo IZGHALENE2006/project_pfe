@@ -1,6 +1,22 @@
 import { Star, MapPin, Settings, User, Clock } from 'lucide-react';
 
-export default function SalonCard({ title, rating, address, image, barbers, services, status, onManageClick }) {
+export default function SalonCard({
+  title,
+  rating,
+  address,
+  image,
+  barbers,
+  services,
+  status,
+  onManageClick,
+  manageLabel = 'Manage Salon',
+  manageDisabledReason = '',
+}) {
+  const normalizedStatus = String(status ?? '').trim().toLowerCase();
+  const isActive = normalizedStatus === 'active';
+  const isClosed = normalizedStatus === 'closed';
+  const isRejected = normalizedStatus === 'rejected';
+
   return (
     <div className="bg-white rounded-2xl overflow-hidden shadow-[0px_2px_4px_rgba(15,23,42,0.04)] border border-slate-50 group hover:shadow-[0px_10px_15px_rgba(15,23,42,0.08)] transition-all flex flex-col">
       <div className="relative h-48 overflow-hidden">
@@ -12,14 +28,14 @@ export default function SalonCard({ title, rating, address, image, barbers, serv
         />
         <div className="absolute top-4 right-4">
           <span className={`px-3 py-1 rounded-full text-xs font-bold flex items-center gap-1.5 backdrop-blur-md ${
-            status === 'Active' 
+            isActive
               ? "bg-green-100/90 text-green-700" 
-              : status === 'Closed' 
+              : (isClosed || isRejected)
                 ? "bg-red-100/90 text-red-700" 
                 : "bg-amber-100/90 text-amber-700"
           }`}>
             <span className={`w-1.5 h-1.5 rounded-full ${
-              status === 'Active' ? "bg-green-500 animate-pulse" : status === 'Closed' ? "bg-red-500" : "bg-amber-500"
+              isActive ? "bg-green-500 animate-pulse" : (isClosed || isRejected) ? "bg-red-500" : "bg-amber-500"
             }`}></span>
             {status.toUpperCase()}
           </span>
@@ -57,9 +73,12 @@ export default function SalonCard({ title, rating, address, image, barbers, serv
           disabled={typeof onManageClick !== 'function'}
           className="w-full mt-auto bg-slate-100 text-slate-900 py-3 rounded-xl font-bold hover:bg-primary hover:text-white transition-all flex items-center justify-center gap-2 group/btn disabled:opacity-50 disabled:cursor-not-allowed"
         >
-          <span>Manage Salon</span>
+          <span>{manageLabel}</span>
           <Settings className="w-4 h-4 transition-transform group-hover/btn:rotate-90" />
         </button>
+        {manageDisabledReason && typeof onManageClick !== 'function' && (
+          <p className="mt-2 text-xs text-amber-600 font-semibold">{manageDisabledReason}</p>
+        )}
       </div>
     </div>
   );

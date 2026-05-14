@@ -12,7 +12,9 @@ export const AllFreelancerProfiles = createAsyncThunk(
   "freelancers/fetchAll",
   async (_, { rejectWithValue }) => {
     try {
-      const res = await api.get("/user/freelancers");
+      const res = await api.get("/user/freelancers", {
+        params: { visibility: "public" },
+      });
       return res.data;
     } catch (error) {
       return rejectWithValue(error.response?.data?.message || "Failed to fetch freelancers.");

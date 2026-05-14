@@ -488,6 +488,15 @@ export default function ManagerSalon() {
       salon?.isOpen ??
       true
   );
+  const salonApprovalStatus = String(salon?.approval_status ?? '').trim().toLowerCase();
+  const isSalonApprovedForManagement =
+    salonApprovalStatus === '' ? true : salonApprovalStatus === 'approved';
+  const approvalStatusLabel =
+    salonApprovalStatus === 'pending'
+      ? 'Pending Approval'
+      : salonApprovalStatus === 'rejected'
+        ? 'Rejected'
+        : 'Approved';
 
   const ownerId = owner?.id;
   const coverImageSource = coverImageDirty
@@ -1036,6 +1045,27 @@ export default function ManagerSalon() {
         <div className="bg-white border border-slate-100 rounded-2xl p-8 shadow-sm">
           <h2 className="text-2xl font-bold mb-2">Manage Salon</h2>
           <p className="text-slate-500">This salon does not belong to your account or no longer exists.</p>
+          <Link to="/my-profile/salons" className="inline-block mt-4 text-primary font-semibold hover:underline">
+            Back to My Salons
+          </Link>
+        </div>
+      </motion.div>
+    );
+  }
+
+  if (!isSalonApprovedForManagement) {
+    return (
+      <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="p-8 max-w-[1000px] mx-auto">
+        <div className="bg-white border border-slate-100 rounded-2xl p-8 shadow-sm space-y-3">
+          <h2 className="text-2xl font-bold mb-1">Salon Pending Approval</h2>
+          <p className="text-slate-500">
+            This salon is currently <span className="font-semibold">{approvalStatusLabel}</span>. You can manage it after super admin approval.
+          </p>
+          {String(salon?.rejection_reason ?? '').trim() && (
+            <p className="text-sm text-red-600">
+              Rejection reason: {String(salon?.rejection_reason ?? '').trim()}
+            </p>
+          )}
           <Link to="/my-profile/salons" className="inline-block mt-4 text-primary font-semibold hover:underline">
             Back to My Salons
           </Link>

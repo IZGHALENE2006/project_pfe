@@ -12,6 +12,8 @@ class DemandeOffer extends Model
         'offer_id',
         'freelancer_id',
         'message',
+        'phone',
+        'image',
         'status',
     ];
 
@@ -22,6 +24,11 @@ class DemandeOffer extends Model
 
     public function freelancer()
     {
-        return $this->belongsTo(Freelancer::class, 'freelancer_id');
+        return $this->belongsTo(User::class, 'freelancer_id');
+    }
+
+    public function applicant()
+    {
+        return $this->belongsTo(User::class, 'freelancer_id');
     }
 }

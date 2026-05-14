@@ -2,38 +2,68 @@
 
 namespace App\Http\Controllers;
 
-use Illuminate\Http\Request;
 use App\Models\Owner;
-use App\Models\Salon;
 use App\Models\Reservation;
+use App\Models\Salon;
+use App\Models\User;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 
 class Ownere extends Controller
 {
+    private const SUPER_ADMIN_EMAILS = [
+        'maehdimaehdi195@gmail.com',
+    ];
+
     /**
      * Display a listing of the resource.
      */
-    public function index(): JsonResponse
+    public function index(Request $request): JsonResponse
     {
-        $owners = Owner::query()
-            ->with([
-                'user:id,name,email,phone,avatar,cover_image,role',
-                'salons' => fn ($query) => $query->with([
-                    'openingHours',
-                    'galleries',
-                    'services.reservations.client:id,name,email',
-                    'packs.services',
-                    'packs.reservations.client:id,name,email',
-                ]),
-            ])
-            ->latest()
-            ->get();
+        $authUser = $this->resolveRequestUser($request);
+        $isSuperAdmin = $this->isSuperAdminUser($authUser?->email);
+        $viewerUserId = $authUser?->id ? (int) $authUser->id : null;
+        $isPublicVisibility = strtolower(trim((string) $request->query('visibility', ''))) === 'public';
 
-        $owners->each(function ($owner) {
-            $owner->salons->each(function ($salon) {
+        $ownersQuery = $this->ownersDataQuery()
+            ->latest()
+            ->when(! $isSuperAdmin, function (Builder $query) use ($authUser, $isPublicVisibility) {
+                $query->where(function (Builder $filterQuery) use ($authUser, $isPublicVisibility) {
+                    $filterQuery->where(function (Builder $approvedQuery) {
+                        $approvedQuery
+                            ->where('active', true)
+                            ->where('approval_status', Owner::APPROVAL_APPROVED)
+                            ->whereHas('user', function (Builder $userQuery) {
+                                $userQuery
+                                    ->where('active', true)
+                                    ->where('approval_status', User::APPROVAL_APPROVED);
+                            });
+                    });
+
+                    if (! $isPublicVisibility && $authUser) {
+                        $filterQuery->orWhere('user_id', $authUser->id);
+                    }
+                });
+            });
+
+        $owners = $ownersQuery->get();
+
+        $owners->each(function ($owner) use ($isSuperAdmin, $viewerUserId, $isPublicVisibility) {
+            $salons = $owner->salons;
+            $isOwnProfile = $viewerUserId !== null && (int) $owner->user_id === $viewerUserId;
+
+            if (! $isSuperAdmin && ($isPublicVisibility || ! $isOwnProfile)) {
+                $salons = $salons
+                    ->filter(fn (Salon $salon) => $this->isSalonApproved($salon))
+                    ->values();
+            }
+
+            $salons->each(function ($salon) {
                 $serviceReservations = $salon->services
                     ->flatMap(function ($service) {
                         return $service->reservations->map(function ($reservation) use ($service) {
@@ -65,10 +95,160 @@ class Ownere extends Controller
                 $salon->setRelation('reservations', $reservations);
                 $salon->setAttribute('reservations_count', $reservations->count());
             });
+
+            $owner->setRelation('salons', $salons->values());
         });
 
         return response()->json([
             'owners' => $owners,
+        ]);
+    }
+
+    public function pendingOwners(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        if (! $this->isSuperAdminUser($user?->email)) {
+            return response()->json([
+                'message' => 'Only super admins can view owner approvals.',
+            ], 403);
+        }
+
+        $owners = $this->ownersDataQuery()
+            ->where('approval_status', Owner::APPROVAL_PENDING)
+            ->latest()
+            ->get();
+
+        return response()->json([
+            'owners' => $owners,
+        ]);
+    }
+
+    public function reviewOwner(Request $request, Owner $owner): JsonResponse
+    {
+        $user = $request->user();
+        if (! $this->isSuperAdminUser($user?->email)) {
+            return response()->json([
+                'message' => 'Only super admins can review owner profiles.',
+            ], 403);
+        }
+
+        $validated = $request->validate([
+            'status' => ['required', Rule::in([Owner::APPROVAL_APPROVED, Owner::APPROVAL_REJECTED])],
+            'reason' => ['nullable', 'string', 'max:2000'],
+        ]);
+
+        $status = (string) $validated['status'];
+        $rejectionReason = trim((string) ($validated['reason'] ?? ''));
+
+        $owner->update([
+            'active' => $status === Owner::APPROVAL_APPROVED,
+            'approval_status' => $status,
+            'reviewed_at' => now(),
+            'reviewed_by' => $user?->id,
+            'rejection_reason' => $status === Owner::APPROVAL_REJECTED ? ($rejectionReason ?: null) : null,
+        ]);
+
+        return response()->json([
+            'message' => $status === Owner::APPROVAL_APPROVED
+                ? 'Owner approved successfully.'
+                : 'Owner rejected successfully.',
+            'owner' => $owner->fresh()->load([
+                'user:id,name,email,phone,avatar,cover_image,role,active,approval_status,reviewed_at',
+                'salons.openingHours',
+                'salons.galleries',
+                'reviewer:id,name,email',
+            ]),
+        ]);
+    }
+
+    public function superadminSalons(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        if (! $this->isSuperAdminUser($user?->email)) {
+            return response()->json([
+                'message' => 'Only super admins can view salon management data.',
+            ], 403);
+        }
+
+        $salons = Salon::query()
+            ->with([
+                'owner:id,user_id',
+                'owner.user:id,name,email,phone',
+                'reviewer:id,name,email',
+            ])
+            ->withCount('services')
+            ->withCount([
+                'reviews as reviews_count' => fn ($query) => $query->where('target_type', 'salon'),
+            ])
+            ->withAvg([
+                'reviews as reviews_avg_rating' => fn ($query) => $query->where('target_type', 'salon'),
+            ], 'rating')
+            ->latest()
+            ->get();
+
+        return response()->json([
+            'salons' => $salons,
+        ]);
+    }
+
+    public function reviewSalon(Request $request, Salon $salon): JsonResponse
+    {
+        $user = $request->user();
+        if (! $this->isSuperAdminUser($user?->email)) {
+            return response()->json([
+                'message' => 'Only super admins can review salons.',
+            ], 403);
+        }
+
+        $validated = $request->validate([
+            'status' => ['required', Rule::in([Salon::APPROVAL_APPROVED, Salon::APPROVAL_REJECTED])],
+            'reason' => ['required_if:status,rejected', 'string', 'max:2000'],
+        ]);
+
+        $status = (string) $validated['status'];
+        $reason = trim((string) ($validated['reason'] ?? ''));
+
+        if ($status === Salon::APPROVAL_REJECTED && $reason === '') {
+            return response()->json([
+                'message' => 'Le motif du refus est obligatoire.',
+            ], 422);
+        }
+
+        $salon->update([
+            'active' => $status === Salon::APPROVAL_APPROVED,
+            'approval_status' => $status,
+            'reviewed_at' => now(),
+            'reviewed_by' => $user?->id,
+            'rejection_reason' => $status === Salon::APPROVAL_REJECTED ? ($reason ?: null) : null,
+        ]);
+
+        return response()->json([
+            'message' => $status === Salon::APPROVAL_APPROVED
+                ? 'Salon approuve avec succes.'
+                : 'Salon refuse avec succes.',
+            'salon' => $salon->fresh()->load([
+                'owner:id,user_id',
+                'owner.user:id,name,email,phone',
+                'reviewer:id,name,email',
+            ]),
+        ]);
+    }
+
+    public function deleteSalonAsSuperAdmin(Request $request, Salon $salon): JsonResponse
+    {
+        $user = $request->user();
+        if (! $this->isSuperAdminUser($user?->email)) {
+            return response()->json([
+                'message' => 'Only super admins can delete salons.',
+            ], 403);
+        }
+
+        DB::transaction(function () use ($salon) {
+            $this->deleteSalonWithDependencies($salon);
+        });
+
+        return response()->json([
+            'message' => 'Salon deleted successfully.',
         ]);
     }
 
@@ -128,8 +308,20 @@ class Ownere extends Controller
                 'about' => null,
                 'certificates' => [],
                 'image_profile' => null,
+                'active' => false,
+                'approval_status' => Owner::APPROVAL_PENDING,
             ]
         );
+
+        if ($owner->approval_status !== Owner::APPROVAL_APPROVED) {
+            $owner->forceFill([
+                'active' => false,
+                'approval_status' => Owner::APPROVAL_PENDING,
+                'reviewed_at' => null,
+                'reviewed_by' => null,
+                'rejection_reason' => null,
+            ])->save();
+        }
 
         $validated = $request->validate([
             'phone' => ['nullable', 'string', 'max:30'],
@@ -159,6 +351,15 @@ class Ownere extends Controller
             $userUpdatePayload['role'] = 'owner';
         }
 
+        $currentApprovalStatus = strtolower(trim((string) ($user->approval_status ?? '')));
+        if ($currentApprovalStatus !== User::APPROVAL_APPROVED) {
+            $userUpdatePayload['active'] = false;
+            $userUpdatePayload['approval_status'] = User::APPROVAL_PENDING;
+            $userUpdatePayload['reviewed_at'] = null;
+            $userUpdatePayload['reviewed_by'] = null;
+            $userUpdatePayload['rejection_reason'] = null;
+        }
+
         if (! empty($userUpdatePayload)) {
             $user->update($userUpdatePayload);
         }
@@ -171,6 +372,11 @@ class Ownere extends Controller
             $salon->address = $validated['address'];
             $salon->description = $validated['description'] ?? null;
             $salon->is_open = $validated['is_open'] ?? true;
+            $salon->active = false;
+            $salon->approval_status = Salon::APPROVAL_PENDING;
+            $salon->reviewed_at = null;
+            $salon->reviewed_by = null;
+            $salon->rejection_reason = null;
             $salon->latitude = array_key_exists('latitude', $validated) && $validated['latitude'] !== null
                 ? (float) $validated['latitude']
                 : null;
@@ -220,7 +426,7 @@ class Ownere extends Controller
         });
 
         return response()->json([
-            'message' => 'Salon created successfully.',
+            'message' => 'Salon created successfully. It is now pending super admin approval.',
             'salon' => $salon->fresh()->load(['openingHours', 'galleries']),
         ], 201);
     }
@@ -233,6 +439,12 @@ class Ownere extends Controller
         if (! $owner || (int) $salon->owner_id !== (int) $owner->id) {
             return response()->json([
                 'message' => 'You are not authorized to update this salon.',
+            ], 403);
+        }
+
+        if (! $this->isSalonApproved($salon)) {
+            return response()->json([
+                'message' => 'This salon is pending super admin approval. You can manage it after approval.',
             ], 403);
         }
 
@@ -274,6 +486,15 @@ class Ownere extends Controller
                 );
             }
 
+            $currentSalonApproval = strtolower(trim((string) ($salon->approval_status ?? '')));
+            if ($currentSalonApproval !== Salon::APPROVAL_APPROVED) {
+                $salon->active = false;
+                $salon->approval_status = Salon::APPROVAL_PENDING;
+                $salon->reviewed_at = null;
+                $salon->reviewed_by = null;
+                $salon->rejection_reason = null;
+            }
+
             $salon->save();
 
             if (array_key_exists('opening_hours', $validated)) {
@@ -307,24 +528,7 @@ class Ownere extends Controller
         }
 
         DB::transaction(function () use ($salon) {
-            $serviceIds = $salon->services()->pluck('id')->all();
-            $packIds = $salon->packs()->pluck('id')->all();
-
-            if (! empty($serviceIds)) {
-                Reservation::query()
-                    ->where('target_type', 'service')
-                    ->whereIn('target_id', $serviceIds)
-                    ->delete();
-            }
-
-            if (! empty($packIds)) {
-                Reservation::query()
-                    ->where('target_type', 'pack')
-                    ->whereIn('target_id', $packIds)
-                    ->delete();
-            }
-
-            $salon->delete();
+            $this->deleteSalonWithDependencies($salon);
         });
 
         return response()->json([
@@ -338,6 +542,73 @@ class Ownere extends Controller
     public function destroy(string $id)
     {
         //
+    }
+
+    private function isSalonApproved(Salon $salon): bool
+    {
+        $approvalStatus = strtolower(trim((string) ($salon->approval_status ?? '')));
+        if ($approvalStatus !== '') {
+            return $approvalStatus === Salon::APPROVAL_APPROVED;
+        }
+
+        if (isset($salon->active)) {
+            return (bool) $salon->active;
+        }
+
+        return true;
+    }
+
+    private function deleteSalonWithDependencies(Salon $salon): void
+    {
+        $serviceIds = $salon->services()->pluck('id')->all();
+        $packIds = $salon->packs()->pluck('id')->all();
+
+        if (! empty($serviceIds)) {
+            Reservation::query()
+                ->where('target_type', 'service')
+                ->whereIn('target_id', $serviceIds)
+                ->delete();
+        }
+
+        if (! empty($packIds)) {
+            Reservation::query()
+                ->where('target_type', 'pack')
+                ->whereIn('target_id', $packIds)
+                ->delete();
+        }
+
+        $salon->delete();
+    }
+
+    private function ownersDataQuery(): Builder
+    {
+        return Owner::query()
+            ->with([
+                'user:id,name,email,phone,avatar,cover_image,role,active,approval_status,reviewed_at',
+                'salons' => fn ($query) => $query->with([
+                    'openingHours',
+                    'galleries',
+                    'services.reservations.client:id,name,email',
+                    'packs.services',
+                    'packs.reservations.client:id,name,email',
+                ]),
+                'reviewer:id,name,email',
+            ]);
+    }
+
+    private function resolveRequestUser(Request $request)
+    {
+        return $request->user() ?: auth('sanctum')->user();
+    }
+
+    private function isSuperAdminUser(?string $email): bool
+    {
+        $normalized = strtolower(trim((string) $email));
+        if ($normalized === '') {
+            return false;
+        }
+
+        return in_array($normalized, self::SUPER_ADMIN_EMAILS, true);
     }
 
     private function storeImageOrKeepUrl(?string $value, string $directory): ?string

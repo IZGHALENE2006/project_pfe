@@ -1,7 +1,6 @@
 import { useMemo, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X } from 'lucide-react';
-import { ensureCityOption } from '../../../utils/moroccoCities';
 
 const DAY_OPTIONS = [
   { key: 'mon', label: 'M' },
@@ -14,10 +13,9 @@ const DAY_OPTIONS = [
 ];
 
 const DEFAULT_FORM = {
+  salonId: '',
   title: '',
   description: '',
-  city: '',
-  address: '',
   salary: '',
   experience: 'Senior (5+ years)',
   startTime: '09:00',
@@ -49,10 +47,9 @@ const buildInitialState = (initialData) => {
   const hours = parseWorkHours(initialData?.work_hours);
   const form = {
     ...DEFAULT_FORM,
+    salonId: String(initialData?.salon_id ?? initialData?.salon?.id ?? initialData?.salonId ?? ''),
     title: String(initialData?.title ?? ''),
     description: String(initialData?.description ?? ''),
-    city: String(initialData?.city ?? ''),
-    address: String(initialData?.address ?? ''),
     salary:
       initialData?.salary !== null && initialData?.salary !== undefined
         ? String(initialData.salary)
@@ -104,7 +101,14 @@ function ContractTypeButton({ label, active, onClick }) {
   );
 }
 
-export default function JobModal({ isOpen, onClose, onSubmit, initialData, submitting }) {
+export default function JobModal({
+  isOpen,
+  onClose,
+  onSubmit,
+  initialData,
+  submitting,
+  salonOptions = [],
+}) {
   const initial = buildInitialState(initialData);
   const [contractType, setContractType] = useState(initial.contractType);
   const [activeDays, setActiveDays] = useState(initial.days);
@@ -113,11 +117,26 @@ export default function JobModal({ isOpen, onClose, onSubmit, initialData, submi
   const [form, setForm] = useState(initial.form);
 
   const isEditing = Boolean(initialData?.id);
+  const normalizedSalonOptions = useMemo(() => {
+    return (Array.isArray(salonOptions) ? salonOptions : []).map((salon) => ({
+      id: String(salon?.id ?? '').trim(),
+      name: String(salon?.name ?? '').trim() || 'Salon',
+      city: String(salon?.city ?? '').trim(),
+      address: String(salon?.address ?? '').trim(),
+    }));
+  }, [salonOptions]);
+
+  const selectedSalon = useMemo(() => {
+    const selectedSalonId = String(form.salonId ?? '').trim();
+    if (!selectedSalonId) return null;
+    return (
+      normalizedSalonOptions.find((salon) => String(salon?.id ?? '') === selectedSalonId) || null
+    );
+  }, [form.salonId, normalizedSalonOptions]);
 
   const canSubmit = useMemo(() => {
-    return Boolean(form.title.trim() && form.city.trim());
-  }, [form.city, form.title]);
-  const cityOptions = useMemo(() => ensureCityOption(form.city), [form.city]);
+    return Boolean(form.title.trim() && String(form.salonId ?? '').trim());
+  }, [form.salonId, form.title]);
 
   const updateField = (field, value) => {
     setForm((prev) => ({ ...prev, [field]: value }));
@@ -149,10 +168,11 @@ export default function JobModal({ isOpen, onClose, onSubmit, initialData, submi
 
     onSubmit({
       id: initialData?.id,
+      salonId: String(form.salonId ?? '').trim(),
       title: form.title.trim(),
       description: form.description.trim(),
-      city: form.city.trim(),
-      address: form.address.trim(),
+      city: String(selectedSalon?.city ?? '').trim(),
+      address: String(selectedSalon?.address ?? '').trim(),
       salary: String(form.salary ?? '').trim(),
       experience: form.experience,
       contractType,
@@ -231,29 +251,34 @@ export default function JobModal({ isOpen, onClose, onSubmit, initialData, submi
                   <h3 className="text-sm font-bold uppercase tracking-wider text-primary">Location</h3>
                   <div className="grid gap-4">
                     <div className="flex flex-col gap-1">
-                      <label className="text-sm font-semibold text-on-surface-variant">City</label>
+                      <label className="text-sm font-semibold text-on-surface-variant">Salon</label>
                       <select
-                        value={form.city}
-                        onChange={(event) => updateField('city', event.target.value)}
+                        value={form.salonId}
+                        onChange={(event) => updateField('salonId', event.target.value)}
                         className="h-12 px-4 border border-outline-variant rounded-lg focus:ring-2 focus:ring-primary focus:border-primary outline-none bg-surface-container-low"
                       >
-                        <option value="">Select city</option>
-                        {cityOptions.map((city) => (
-                          <option key={city} value={city}>
-                            {city}
+                        <option value="">Select your salon</option>
+                        {normalizedSalonOptions.map((salon) => (
+                          <option key={salon.id} value={salon.id}>
+                            {salon.name}
                           </option>
                         ))}
                       </select>
+                      {normalizedSalonOptions.length === 0 && (
+                        <p className="text-xs font-semibold text-rose-600 mt-1">
+                          You need to create a salon first before publishing offers.
+                        </p>
+                      )}
                     </div>
-                    <div className="flex flex-col gap-1">
-                      <label className="text-sm font-semibold text-on-surface-variant">Address</label>
-                      <input
-                        value={form.address}
-                        onChange={(event) => updateField('address', event.target.value)}
-                        className="h-12 px-4 border border-outline-variant rounded-lg focus:ring-2 focus:ring-primary focus:border-primary outline-none bg-surface-container-low"
-                        placeholder="Maarif, Bd Zerktouni"
-                        type="text"
-                      />
+                    <div className="rounded-lg border border-outline-variant bg-surface-container-low px-4 py-3">
+                      <p className="text-[11px] font-bold uppercase tracking-wider text-on-surface-variant">
+                        Work Location
+                      </p>
+                      <p className="text-sm font-semibold text-on-surface mt-1">
+                        {selectedSalon
+                          ? [selectedSalon.address, selectedSalon.city].filter(Boolean).join(', ') || 'Location not set'
+                          : 'Select a salon to show location'}
+                      </p>
                     </div>
                   </div>
                 </div>

@@ -15,7 +15,7 @@ import {
 import { useDispatch, useSelector } from "react-redux";
 import { useNavigate } from "react-router-dom";
 import { fetchMyReservations, updateReservationStatus } from "../../../slices/resirvationslice";
-import { normalizeRole } from "../../../utils/dashboardPath";
+import { getEffectiveRole } from "../../../utils/dashboardPath";
 import { resolveMediaUrl } from "../../../utils/mediaUrl";
 import { cn } from "../lib/utils";
 
@@ -34,6 +34,14 @@ const STATUS_LABELS = {
 };
 
 const VIEW_CONFIG = {
+  superadmin: {
+    title: "Platform Reservations",
+    subtitle: "Review and manage reservations across the whole platform.",
+    actionLabel: "Super Admin Dashboard",
+    counterpartHeader: "Client",
+    insightTitle: "Super Admin Insight",
+    insightText: "Monitor confirmations and cancellations in real time to keep booking flow healthy.",
+  },
   owner: {
     title: "Reservations",
     subtitle: "Manage reservations requested by your clients.",
@@ -120,8 +128,9 @@ const formatDateTime = (date, time) => {
 export default function Reservations() {
   const dispatch = useDispatch();
   const navigate = useNavigate();
-  const role = normalizeRole(useSelector((state) => state.auth.user?.role));
-  const isManagerRole = role === "owner" || role === "freelancer";
+  const authUser = useSelector((state) => state.auth.user);
+  const role = getEffectiveRole(authUser);
+  const isManagerRole = role === "owner" || role === "freelancer" || role === "superadmin";
   const config = VIEW_CONFIG[role] || VIEW_CONFIG.client;
   const providerColumnLabel = role === "client" ? "Salon Name" : "Provider";
   const [selectedReservationId, setSelectedReservationId] = useState(null);
@@ -147,7 +156,7 @@ export default function Reservations() {
 
       const counterpartName =
         String(item?.counterpart?.name ?? "").trim() ||
-        ((role === "owner" || role === "freelancer")
+        ((role === "owner" || role === "freelancer" || role === "superadmin")
           ? "Client"
           : (isFreelancerReservation ? "Freelancer" : "Salon Owner"));
       const counterpartEmail = String(item?.counterpart?.email ?? "").trim();
@@ -228,6 +237,11 @@ export default function Reservations() {
   }, [rows]);
 
   const handlePrimaryAction = () => {
+    if (role === "superadmin") {
+      navigate("/my-profile/superadmin");
+      return;
+    }
+
     if (role === "owner") {
       navigate("/my-profile/salons");
       return;
@@ -250,7 +264,7 @@ export default function Reservations() {
   };
 
   const handleOwnerStatusUpdate = async (nextStatus) => {
-    if (!["owner", "freelancer"].includes(role) || !selectedRow?.id) {
+    if (!["owner", "freelancer", "superadmin"].includes(role) || !selectedRow?.id) {
       return;
     }
 
@@ -344,7 +358,9 @@ export default function Reservations() {
           <div className="px-6 py-10">
             <p className="text-sm font-semibold text-slate-700">No reservations yet.</p>
             <p className="text-xs text-slate-500 mt-1">
-              {role === "owner"
+              {role === "superadmin"
+                ? "Reservations from all providers appear here for moderation."
+                : role === "owner"
                 ? "Reservations created for your salon services will appear here."
                 : role === "freelancer"
                   ? "Reservations sent to your freelancer profile will appear here."
@@ -613,7 +629,7 @@ export default function Reservations() {
               )}
             </div>
 
-            {["owner", "freelancer"].includes(role) && (
+            {["owner", "freelancer", "superadmin"].includes(role) && (
               <div className="mt-5">
                 <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">Actions</p>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -623,7 +639,8 @@ export default function Reservations() {
                       type="button"
                       disabled={
                         String(updatingStatusId ?? "") === String(selectedRow.id) ||
-                        selectedRow.statusKey === action.value
+                        selectedRow.statusKey === action.value ||
+                        (selectedRow.statusKey === "completed" && action.value !== "cancelled")
                       }
                       onClick={() => handleOwnerStatusUpdate(action.value)}
                       className={cn(
@@ -633,12 +650,17 @@ export default function Reservations() {
                     >
                       {action.label}
                     </button>
-                  ))}
-                </div>
-                {statusUpdateError && (
-                  <p className="mt-2 text-xs text-red-600 font-semibold">{statusUpdateError}</p>
-                )}
+                ))}
               </div>
+              {selectedRow.statusKey === "completed" && (
+                <p className="mt-2 text-xs text-slate-500 font-semibold">
+                  After completion, only cancellation is allowed.
+                </p>
+              )}
+              {statusUpdateError && (
+                <p className="mt-2 text-xs text-red-600 font-semibold">{statusUpdateError}</p>
+              )}
+            </div>
             )}
 
             {role === "client" && (

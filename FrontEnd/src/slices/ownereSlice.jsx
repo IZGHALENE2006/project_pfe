@@ -15,7 +15,9 @@ const initialState = {
 // Get all owner profiles.
 export const AllOwnerProfiles = createAsyncThunk("owners/fetchAll", async (_, { rejectWithValue }) => {
   try {
-    const res = await api.get("/user/owners");
+    const res = await api.get("/user/owners", {
+      params: { visibility: "public" },
+    });
     return res.data;
   } catch (error) {
     return rejectWithValue(error.response?.data?.message || "Failed to fetch owners.");

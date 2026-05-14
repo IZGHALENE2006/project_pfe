@@ -7,6 +7,7 @@ import {
   getAuthUser,
   resendVerificationEmail,
 } from "../features/auth/authSlice";
+import { isApprovedUser, isSuperAdminUser } from "../utils/dashboardPath";
 
 export default function VerifyEmailNotice() {
   const dispatch = useDispatch();
@@ -18,7 +19,7 @@ export default function VerifyEmailNotice() {
 
   useEffect(() => {
     if (isVerifiedFromLink) {
-      setSuccessMessage("Email verified successfully. Click continue.");
+      setSuccessMessage("Email verifie avec succes. Cliquez sur Continuer.");
     }
   }, [isVerifiedFromLink]);
 
@@ -33,7 +34,7 @@ export default function VerifyEmailNotice() {
 
     try {
       const data = await dispatch(resendVerificationEmail()).unwrap();
-      setSuccessMessage(data?.message ?? "Verification link sent.");
+      setSuccessMessage(data?.message ?? "Lien de verification envoye.");
     } catch {
       // Error handled by Redux state.
     }
@@ -52,8 +53,13 @@ export default function VerifyEmailNotice() {
       const authUser = await dispatch(getAuthUser()).unwrap();
 
       if (authUser?.email_verified_at) {
-        if (!authUser.role) {
+        if (!authUser?.role && !isSuperAdminUser(authUser)) {
           navigate("/choice-role");
+          return;
+        }
+
+        if (!isApprovedUser(authUser)) {
+          navigate("/pending-approval");
           return;
         }
 
@@ -61,7 +67,7 @@ export default function VerifyEmailNotice() {
         return;
       }
 
-      setSuccessMessage("Email mazal ma verifiedash. Qleb l inbox w clicki 3la lien.");
+      setSuccessMessage("Votre email n'est pas encore verifie. Verifiez votre boite mail puis cliquez sur le lien.");
     } catch {
       // Error handled by Redux state.
     }
@@ -74,19 +80,18 @@ export default function VerifyEmailNotice() {
           <div className="mx-auto mb-4 w-16 h-16 rounded-xl bg-primary-container text-white flex items-center justify-center">
             <MailCheck size={30} />
           </div>
-          <h1 className="text-2xl font-bold text-on-surface mb-2">Verify Your Email</h1>
+          <h1 className="text-2xl font-bold text-on-surface mb-2">Verifiez votre email</h1>
           <p className="text-on-surface-variant">
-            Sir checki l email dyalk w clicki 3la verification link li sftna lik,
-            bach t9der tkemmel choose role.
+            Ouvrez votre boite email et cliquez sur le lien de verification pour terminer votre inscription.
           </p>
         </div>
 
         <div className="bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 mb-4">
           <p className="text-sm text-slate-700">
             {user?.email ? (
-              <>Verification link tsift l: <span className="font-semibold">{user.email}</span></>
+              <>Lien de verification envoye a : <span className="font-semibold">{user.email}</span></>
             ) : (
-              <>Verification link tsift lik. Ila ma l9itihch, checki spam.</>
+              <>Le lien de verification a ete envoye. Si vous ne le trouvez pas, verifiez le dossier spam.</>
             )}
           </p>
         </div>
@@ -111,7 +116,7 @@ export default function VerifyEmailNotice() {
             className="w-full h-12 bg-primary text-white font-semibold rounded-xl hover:bg-primary/90 transition-all disabled:opacity-60 flex items-center justify-center gap-2"
           >
             <ShieldCheck size={18} />
-            {loading ? "Checking..." : "Continue"}
+            {loading ? "Verification..." : "Continuer"}
           </button>
 
           <button
@@ -121,14 +126,14 @@ export default function VerifyEmailNotice() {
             className="w-full h-12 bg-white border border-slate-300 text-slate-700 font-semibold rounded-xl hover:bg-slate-50 transition-all disabled:opacity-60 flex items-center justify-center gap-2"
           >
             <RefreshCcw size={18} />
-            Resend verification link
+            Renvoyer le lien de verification
           </button>
 
           {!isAuthenticated && (
             <p className="text-sm text-center text-on-surface-variant">
-              You need a session to resend verification.{" "}
+              Vous devez etre connecte pour renvoyer le lien.{" "}
               <Link to="/login" className="text-primary font-semibold hover:underline">
-                Go to login
+                Aller a la connexion
               </Link>
             </p>
           )}

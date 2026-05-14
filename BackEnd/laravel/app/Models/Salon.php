@@ -7,6 +7,10 @@ use Illuminate\Database\Eloquent\Model;
 
 class Salon extends Model
 {
+    public const APPROVAL_PENDING = 'pending';
+    public const APPROVAL_APPROVED = 'approved';
+    public const APPROVAL_REJECTED = 'rejected';
+
     protected $fillable = [
         'owner_id',
         'salon_name',
@@ -17,12 +21,19 @@ class Salon extends Model
         'latitude',
         'longitude',
         'is_open',
+        'active',
+        'approval_status',
+        'reviewed_at',
+        'reviewed_by',
+        'rejection_reason',
     ];
 
     protected $casts = [
         'is_open' => 'boolean',
+        'active' => 'boolean',
         'latitude' => 'float',
         'longitude' => 'float',
+        'reviewed_at' => 'datetime',
     ];
 
     protected $appends = [
@@ -32,6 +43,11 @@ class Salon extends Model
     public function owner()
     {
         return $this->belongsTo(Owner::class, 'owner_id');
+    }
+
+    public function reviewer()
+    {
+        return $this->belongsTo(User::class, 'reviewed_by');
     }
 
     public function services()
@@ -58,6 +74,11 @@ class Salon extends Model
     {
         return $this->hasMany(Review::class, 'target_id')
             ->where('target_type', 'salon');
+    }
+
+    public function offers()
+    {
+        return $this->hasMany(Offer::class);
     }
 
     public function getIsOpenForBusinessAttribute(): bool

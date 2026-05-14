@@ -3,9 +3,13 @@ import { useSelector } from 'react-redux';
 import { AnimatePresence } from 'framer-motion';
 import Sidebar from './components/Sidebar';
 import TopBar from './components/TopBar';
-import { normalizeRole } from '../../utils/dashboardPath';
+import { getEffectiveRole } from '../../utils/dashboardPath';
 
 const TITLES_BY_ROLE = {
+  superadmin: {
+    '/my-profile': 'Platform Reservations',
+    '/my-profile/reservations': 'Platform Reservations',
+  },
   owner: {
     '/my-profile': 'Dashboard',
     '/my-profile/Dashboard': 'Dashboard',
@@ -18,22 +22,27 @@ const TITLES_BY_ROLE = {
   freelancer: {
     '/my-profile': 'Reservations',
     '/my-profile/reservations': 'Incoming Reservations',
+    '/my-profile/demandes': 'My Demandes',
     '/my-profile/profile': 'My Profile',
   },
   client: {
     '/my-profile': 'My Reservations',
     '/my-profile/reservations': 'My Reservations',
+    '/my-profile/demandes': 'My Demandes',
   },
 };
 
 function getPageTitle(pathname, role) {
   const roleMap = TITLES_BY_ROLE[role] || TITLES_BY_ROLE.client;
+  if (role === 'owner' && pathname.startsWith('/my-profile/offers/')) {
+    return 'Offer Details';
+  }
   return roleMap[pathname] || roleMap['/my-profile'] || 'Dashboard';
 }
 
 function AppContent() {
   const location = useLocation();
-  const role = normalizeRole(useSelector((state) => state.auth.user?.role));
+  const role = getEffectiveRole(useSelector((state) => state.auth.user));
 
   return (
     <div className="flex min-h-screen bg-surface">

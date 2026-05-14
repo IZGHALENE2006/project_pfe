@@ -2,8 +2,10 @@ import { useEffect, useMemo, useState } from 'react';
 import { Plus, RefreshCw, Search } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useDispatch, useSelector } from 'react-redux';
+import { useNavigate } from 'react-router-dom';
 import JobCard from './JobCard';
 import JobModal from './JobModal';
+import { fetchOwnerSalons } from '../../../slices/saloneSlice';
 import {
   clearOffersFeedback,
   createOwnerOffer,
@@ -13,7 +15,7 @@ import {
 } from '../../../slices/offersSlice';
 import { normalizeRole } from '../../../utils/dashboardPath';
 
-const TABS = ['Published Offers', 'Add New Offer', 'Applications'];
+const TABS = ['Published Offers', 'Applications'];
 const FILTERS = ['All', 'Open', 'Closed'];
 
 const parseCount = (value) => {
@@ -54,7 +56,9 @@ const buildWorkHours = (startTime, endTime) => {
 
 export default function Offers() {
   const dispatch = useDispatch();
+  const navigate = useNavigate();
   const role = normalizeRole(useSelector((state) => state.auth.user?.role));
+  const ownerSalons = useSelector((state) => state.salon.salons);
   const {
     items,
     loading,
@@ -78,12 +82,31 @@ export default function Offers() {
   useEffect(() => {
     if (role !== 'owner') return;
     dispatch(fetchOwnerOffers());
+    dispatch(fetchOwnerSalons());
   }, [dispatch, role]);
+
+  const salonOptions = useMemo(() => {
+    return (Array.isArray(ownerSalons) ? ownerSalons : [])
+      .map((salon) => ({
+        id: String(salon?.id ?? '').trim(),
+        name: String(salon?.salon_name ?? '').trim() || 'Salon',
+        city: String(salon?.city ?? '').trim(),
+        address: String(salon?.address ?? '').trim(),
+      }))
+      .filter((salon) => salon.id);
+  }, [ownerSalons]);
+  const hasSalons = salonOptions.length > 0;
 
   const mappedJobs = useMemo(() => {
     return (Array.isArray(items) ? items : []).map((offer) => {
       const status = normalizeStatus(offer?.status);
-      const locationParts = [String(offer?.address ?? '').trim(), String(offer?.city ?? '').trim()].filter(Boolean);
+      const salonName = String(offer?.salon?.salon_name ?? '').trim();
+      const salonCity = String(offer?.salon?.city ?? '').trim();
+      const salonAddress = String(offer?.salon?.address ?? '').trim();
+      const locationParts = [
+        salonAddress || String(offer?.address ?? '').trim(),
+        salonCity || String(offer?.city ?? '').trim(),
+      ].filter(Boolean);
       const tags = Array.isArray(offer?.skills)
         ? offer.skills.map((skill) => String(skill ?? '').trim()).filter(Boolean)
         : [];
@@ -91,6 +114,7 @@ export default function Offers() {
       return {
         id: String(offer?.id ?? ''),
         title: String(offer?.title ?? '').trim() || 'Untitled Offer',
+        salonName: salonName || 'Salon not specified',
         status,
         location: locationParts.join(', ') || 'Location not set',
         salary: formatSalary(offer?.salary),
@@ -111,9 +135,10 @@ export default function Offers() {
       const matchesSearch =
         job.title.toLowerCase().includes(searchValue) || job.location.toLowerCase().includes(searchValue);
       const matchesFilter = filter === 'All' || job.status === filter.toLowerCase();
-      return matchesSearch && matchesFilter;
+      const matchesTab = activeTab !== 'Applications' || parseCount(job.applicationsCount) > 0;
+      return matchesSearch && matchesFilter && matchesTab;
     });
-  }, [filter, mappedJobs, searchQuery]);
+  }, [activeTab, filter, mappedJobs, searchQuery]);
 
   const applicationsBadge = useMemo(() => {
     return mappedJobs.reduce((sum, job) => sum + parseCount(job.applicationsCount), 0);
@@ -130,7 +155,7 @@ export default function Offers() {
     dispatch(clearOffersFeedback());
     setEditingOfferId(null);
     setModalSession((prev) => prev + 1);
-    setActiveTab('Add New Offer');
+    setActiveTab('Published Offers');
     setIsJobModalOpen(true);
   };
 
@@ -138,7 +163,7 @@ export default function Offers() {
     dispatch(clearOffersFeedback());
     setEditingOfferId(job?.id ? String(job.id) : null);
     setModalSession((prev) => prev + 1);
-    setActiveTab('Add New Offer');
+    setActiveTab('Published Offers');
     setIsJobModalOpen(true);
   };
 
@@ -148,15 +173,22 @@ export default function Offers() {
     setActiveTab('Published Offers');
   };
 
+  const openOfferDetails = (job) => {
+    const offerId = String(job?.id ?? '');
+    if (!offerId) return;
+
+    navigate(`/my-profile/offers/${offerId}`);
+  };
+
   const handleSubmitOffer = async (payload) => {
     const salaryValue = String(payload?.salary ?? '').trim();
     const parsedSalary = salaryValue === '' ? null : Number(salaryValue);
+    const salonIdValue = Number(String(payload?.salonId ?? '').trim());
 
     const requestPayload = {
       title: String(payload?.title ?? '').trim(),
+      salon_id: Number.isFinite(salonIdValue) && salonIdValue > 0 ? salonIdValue : null,
       description: String(payload?.description ?? '').trim() || null,
-      city: String(payload?.city ?? '').trim(),
-      address: String(payload?.address ?? '').trim() || null,
       contract_type: String(payload?.contractType ?? '').trim() || null,
       salary: parsedSalary !== null && Number.isFinite(parsedSalary) ? parsedSalary : null,
       experience: String(payload?.experience ?? '').trim() || null,
@@ -215,6 +247,8 @@ export default function Offers() {
     ? {
         id: editingOffer.id,
         title: editingOffer.title,
+        salon_id: editingOffer.salon_id,
+        salon: editingOffer.salon,
         description: editingOffer.description,
         city: editingOffer.city,
         address: editingOffer.address,
@@ -249,6 +283,11 @@ export default function Offers() {
         <div>
           <h1 className="text-3xl text-on-surface mb-1 font-display font-bold">Job Offers</h1>
           <p className="text-on-surface-variant">Manage your salon job offers and find qualified barbers.</p>
+          {!hasSalons && (
+            <p className="mt-2 text-xs font-semibold text-rose-600">
+              Add a salon first to publish job offers.
+            </p>
+          )}
         </div>
         <button
           type="button"
@@ -266,12 +305,7 @@ export default function Offers() {
             <button
               key={tab}
               type="button"
-              onClick={() => {
-                setActiveTab(tab);
-                if (tab === 'Add New Offer') {
-                  openCreateModal();
-                }
-              }}
+              onClick={() => setActiveTab(tab)}
               className={`px-4 py-4 text-sm font-semibold transition-all relative whitespace-nowrap ${
                 activeTab === tab
                   ? 'text-primary border-b-2 border-primary'
@@ -317,14 +351,15 @@ export default function Offers() {
             ))}
           </div>
 
-          <button
-            type="button"
-            onClick={openCreateModal}
-            className="bg-primary hover:bg-[#003ea8] text-white px-6 py-3 rounded-lg text-sm font-bold flex items-center gap-2 shadow-md transition-all active:scale-95"
-          >
-            <Plus size={20} />
-            Publish New Offer
-          </button>
+        <button
+          type="button"
+          onClick={openCreateModal}
+          disabled={!hasSalons}
+          className="bg-primary hover:bg-[#003ea8] text-white px-6 py-3 rounded-lg text-sm font-bold flex items-center gap-2 shadow-md transition-all active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-primary"
+        >
+          <Plus size={20} />
+          Publish New Offer
+        </button>
         </div>
 
         {feedbackError && (
@@ -357,6 +392,7 @@ export default function Offers() {
                     job={job}
                     onEdit={openEditModal}
                     onDelete={handleDeleteOffer}
+                    onViewDetails={openOfferDetails}
                     deleting={deleting && deletingOfferId === String(job.id)}
                   />
                 </motion.div>
@@ -369,9 +405,10 @@ export default function Offers() {
       <motion.button
         type="button"
         onClick={openCreateModal}
+        disabled={!hasSalons}
         whileHover={{ scale: 1.1 }}
         whileTap={{ scale: 0.95 }}
-        className="fixed bottom-8 right-8 bg-primary w-14 h-14 rounded-full text-white shadow-xl flex items-center justify-center z-50"
+        className="fixed bottom-8 right-8 bg-primary w-14 h-14 rounded-full text-white shadow-xl flex items-center justify-center z-50 disabled:opacity-50 disabled:cursor-not-allowed"
       >
         <Plus size={28} />
       </motion.button>
@@ -382,6 +419,7 @@ export default function Offers() {
         onClose={closeModal}
         onSubmit={handleSubmitOffer}
         initialData={initialModalData}
+        salonOptions={salonOptions}
         submitting={isSubmitting}
       />
     </motion.div>

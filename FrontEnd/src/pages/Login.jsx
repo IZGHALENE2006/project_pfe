@@ -5,6 +5,7 @@ import { GoogleLogin } from "@react-oauth/google";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
 import { clearAuthError, loginUser, loginWithGoogle } from "../features/auth/authSlice";
+import { isApprovedUser, isSuperAdminUser } from "../utils/dashboardPath";
 
 const LoginPage = () => {
   const dispatch = useDispatch();
@@ -26,8 +27,18 @@ const LoginPage = () => {
   }, [dispatch]);
 
   const redirectAfterAuth = (authenticatedUser) => {
-    if (!authenticatedUser?.role) {
+    if (!authenticatedUser?.email_verified_at) {
+      navigate("/verify-email");
+      return;
+    }
+
+    if (!authenticatedUser?.role && !isSuperAdminUser(authenticatedUser)) {
       navigate("/choice-role");
+      return;
+    }
+
+    if (!isApprovedUser(authenticatedUser)) {
+      navigate("/pending-approval");
       return;
     }
 
@@ -50,7 +61,7 @@ const LoginPage = () => {
     setGoogleUiError("");
 
     if (!response?.credential) {
-      setGoogleUiError("Google token is missing. Please try again.");
+      setGoogleUiError("Le jeton Google est manquant. Veuillez reessayer.");
       return;
     }
 
@@ -75,15 +86,15 @@ const LoginPage = () => {
             <div className="inline-flex items-center justify-center w-16 h-16 bg-primary-container rounded-lg mb-4 shadow-lg shadow-primary-container/20 text-white">
               <Scissors size={32} strokeWidth={2.5} />
             </div>
-            <h1 className="text-3xl font-bold text-on-surface mb-1">Welcome back</h1>
-            <p className="text-on-surface-variant">Sign in to book your next session</p>
+            <h1 className="text-3xl font-bold text-on-surface mb-1">Bon retour</h1>
+            <p className="text-on-surface-variant">Connectez-vous pour reserver votre prochaine seance</p>
           </div>
 
           <div className="bg-surface-container-lowest p-8 rounded-2xl shadow-level-1 border border-slate-100">
             <form action="#" className="space-y-6" onSubmit={handleSubmit}>
               {isVerifiedFromLink && (
                 <p className="text-sm text-green-700 font-medium bg-green-50 border border-green-200 rounded-md px-3 py-2">
-                  Email verified successfully. You can login now.
+                  Email verifie avec succes. Vous pouvez maintenant vous connecter.
                 </p>
               )}
 
@@ -106,10 +117,10 @@ const LoginPage = () => {
               <div className="space-y-1.5">
                 <div className="flex justify-between items-center px-1">
                   <label className="text-sm font-semibold text-on-surface-variant" htmlFor="password">
-                    Password
+                    Mot de passe
                   </label>
                   <a className="text-xs font-semibold text-primary hover:underline" href="#">
-                    Forgot password?
+                    Mot de passe oublie ?
                   </a>
                 </div>
                 <input
@@ -128,9 +139,9 @@ const LoginPage = () => {
               {googleUiError && <p className="text-sm text-red-600 font-medium">{googleUiError}</p>}
               {shouldShowVerifyHint && (
                 <p className="text-sm text-on-surface-variant">
-                  Ma9drnach ndkhlouk 7it email mazal ma verifiedash.{" "}
+                  Connexion impossible tant que votre email n'est pas verifie.{" "}
                   <Link to="/verify-email" className="text-primary font-semibold hover:underline">
-                    Sir l page dyal verification
+                    Aller a la page de verification
                   </Link>
                 </p>
               )}
@@ -140,7 +151,7 @@ const LoginPage = () => {
                 type="submit"
                 disabled={loading}
               >
-                {loading ? "Logging in..." : "Login"}
+                {loading ? "Connexion..." : "Se connecter"}
               </button>
 
               <div className="relative py-2">
@@ -148,21 +159,21 @@ const LoginPage = () => {
                   <div className="w-full border-t border-outline-variant/30"></div>
                 </div>
                 <div className="relative flex justify-center text-xs uppercase font-bold tracking-widest bg-surface-container-lowest px-4 text-slate-400">
-                  or
+                  ou
                 </div>
               </div>
 
               <GoogleLogin
                 onSuccess={handleGoogleSuccess}
-                onError={() => setGoogleUiError("Google login failed. Please try again.")}
+                onError={() => setGoogleUiError("Echec de la connexion Google. Veuillez reessayer.")}
               />
             </form>
 
             <div className="mt-8 text-center">
               <p className="text-sm text-on-surface-variant">
-                Don't have an account?{" "}
+                Vous n'avez pas de compte ?{" "}
                 <Link className="text-primary font-bold hover:underline" to="/register">
-                  Sign up
+                  Creer un compte
                 </Link>
               </p>
             </div>
@@ -171,11 +182,11 @@ const LoginPage = () => {
           <div className="mt-8 grid grid-cols-2 gap-4 opacity-100">
             <div className="flex items-center gap-2 px-4 py-2 bg-white/50 rounded-full border border-slate-100 shadow-sm backdrop-blur-sm">
               <Lock size={16} className="text-primary" />
-              <span className="text-xs font-semibold text-on-surface">Secure Login</span>
+              <span className="text-xs font-semibold text-on-surface">Connexion securisee</span>
             </div>
             <div className="flex items-center gap-2 px-4 py-2 bg-white/50 rounded-full border border-slate-100 shadow-sm backdrop-blur-sm">
               <ShieldCheck size={16} className="text-primary" />
-              <span className="text-xs font-semibold text-on-surface">Privacy First</span>
+              <span className="text-xs font-semibold text-on-surface">Confidentialite d'abord</span>
             </div>
           </div>
         </motion.div>

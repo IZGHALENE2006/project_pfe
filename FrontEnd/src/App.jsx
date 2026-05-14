@@ -18,13 +18,18 @@ import Reservations from "./pages/dashbord/pages/Reservations";
 import Barbers from "./pages/dashbord/pages/Barbers";
 import FreelancerProfile from "./pages/dashbord/pages/FreelancerProfile";
 import Offers from "./pages/dashbord/pages/Offers";
+import JobOfferManagement from "./pages/dashbord/pages/JobOfferManagement";
+import MyDemandes from "./pages/dashbord/pages/MyDemandes";
 import PublicFreelancerProfile from "./pages/publicprofile/publicFreelancerProfile";
 import SaloneOwnerePublic from "./pages/publicprofile/saloneOwnerePublic";
-import { getDashboardHomeByRole } from "./utils/dashboardPath";
+import DashbordSuperAdmin from "./pages/dashbord/dashbordSuperAdmin/dashbordSuperAdmin";
+import { getDashboardHomeByUser, isApprovedUser, isSuperAdminUser } from "./utils/dashboardPath";
 import ManagerSalon from "./pages/salone/mangerSalon";
 import FiendBarber from "./pages/pageFind/FiendBarber";
 import AddNewSalon from "./pages/dashbord/components/pageAddNewSalone";
 import JobBoard from "./Home/components/JobBoard";
+import JobOfferDetails from "./Home/components/JobOfferDetails";
+import PendingApproval from "./pages/PendingApproval";
 
 function RequireVerified({ children }) {
   const { token, user, loading } = useSelector((state) => state.auth);
@@ -43,6 +48,32 @@ function RequireVerified({ children }) {
 
   if (!user.email_verified_at) {
     return <Navigate to="/verify-email" replace />;
+  }
+
+  return children;
+}
+
+function RequireApproved({ children }) {
+  const { token, user, loading } = useSelector((state) => state.auth);
+
+  if (!token) {
+    return <Navigate to="/login" replace />;
+  }
+
+  if (loading && !user) {
+    return null;
+  }
+
+  if (!user) {
+    return <Navigate to="/login" replace />;
+  }
+
+  if (!user.email_verified_at) {
+    return <Navigate to="/verify-email" replace />;
+  }
+
+  if (!isApprovedUser(user)) {
+    return <Navigate to="/pending-approval" replace />;
   }
 
   return children;
@@ -67,11 +98,45 @@ function DashboardLanding() {
     return <Navigate to="/verify-email" replace />;
   }
 
-  if (!user.role) {
+  if (!user.role && !isSuperAdminUser(user)) {
     return <Navigate to="/choice-role" replace />;
   }
 
-  return <Navigate to={getDashboardHomeByRole(user.role)} replace />;
+  if (!isApprovedUser(user)) {
+    return <Navigate to="/pending-approval" replace />;
+  }
+
+  if (isSuperAdminUser(user)) {
+    return <Navigate to={getDashboardHomeByUser(user)} replace />;
+  }
+
+  return <Navigate to={getDashboardHomeByUser(user)} replace />;
+}
+
+function RequireSuperAdmin({ children }) {
+  const { token, user, loading } = useSelector((state) => state.auth);
+
+  if (!token) {
+    return <Navigate to="/login" replace />;
+  }
+
+  if (loading && !user) {
+    return null;
+  }
+
+  if (!user) {
+    return <Navigate to="/login" replace />;
+  }
+
+  if (!user.email_verified_at) {
+    return <Navigate to="/verify-email" replace />;
+  }
+
+  if (!isSuperAdminUser(user)) {
+    return <Navigate to={getDashboardHomeByUser(user)} replace />;
+  }
+
+  return children;
 }
 
 function App() {
@@ -92,6 +157,7 @@ function App() {
     <Route path="/login" element={<LoginPage />} />
     <Route path="/register" element={<Register />} />
     <Route path="/verify-email" element={<VerifyEmailNotice />} />
+    <Route path="/pending-approval" element={<PendingApproval />} />
 
     <Route
       path="/choice-role"
@@ -116,12 +182,21 @@ function App() {
     <Route path="/freelancer/:id" element={<PublicFreelancerProfile />} />
         <Route path="/Find" element={<FiendBarber/>}/>
 <Route path="/offer" element={<JobBoard />} />
+<Route path="/offer/:offerId" element={<JobOfferDetails />} />
+    <Route
+      path="/my-profile/superadmin/*"
+      element={
+        <RequireSuperAdmin>
+          <DashbordSuperAdmin />
+        </RequireSuperAdmin>
+      }
+    />
     <Route
       path="/my-profile"
       element={
-        <RequireVerified>
+        <RequireApproved>
           <Myaccount />
-        </RequireVerified>
+        </RequireApproved>
       }
     > 
   <Route index element={<DashboardLanding />} />
@@ -131,6 +206,8 @@ function App() {
     <Route path="salons/add" element={<AddNewSalon />} />
   <Route path="barbers" element={<Barbers />} />
   <Route path="offers" element={<Offers />} />
+  <Route path="offers/:offerId" element={<JobOfferManagement />} />
+  <Route path="demandes" element={<MyDemandes />} />
   <Route path="reservations" element={<Reservations />} />
   <Route path="profile" element={<FreelancerProfile />} />
 </Route>

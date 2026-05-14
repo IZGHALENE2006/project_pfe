@@ -13,15 +13,20 @@ import {
 import { useSelector } from 'react-redux';
 import { motion } from 'framer-motion';
 import { cn } from '../lib/utils';
-import { normalizeRole } from '../../../utils/dashboardPath';
+import { getEffectiveRole } from '../../../utils/dashboardPath';
 
 const ROLE_LABELS = {
+  superadmin: 'Super Admin',
   owner: 'Owner',
   freelancer: 'Freelancer',
   client: 'Client',
 };
 
 const NAV_BY_ROLE = {
+  superadmin: [
+    { icon: LayoutDashboard, label: 'Super Admin', path: '/my-profile/superadmin' },
+    { icon: CalendarCheck, label: 'Reservations', path: '/my-profile/reservations' },
+  ],
   owner: [
     { icon: LayoutDashboard, label: 'Dashboard', path: '/my-profile/Dashboard' },
     { icon: Store, label: 'My Salons', path: '/my-profile/salons' },
@@ -31,24 +36,27 @@ const NAV_BY_ROLE = {
   ],
   freelancer: [
     { icon: CalendarCheck, label: 'Reservations', path: '/my-profile/reservations' },
+    { icon: BriefcaseBusiness, label: 'My Demandes', path: '/my-profile/demandes' },
     { icon: UserCircle, label: 'My Profile', path: '/my-profile/profile' },
   ],
   client: [
     { icon: CalendarCheck, label: 'Reservations', path: '/my-profile/reservations' },
+    { icon: BriefcaseBusiness, label: 'My Demandes', path: '/my-profile/demandes' },
   ],
 };
 
 const ACTION_BY_ROLE = {
+  superadmin: { icon: LayoutDashboard, label: 'Super Admin' },
   owner: { icon: Plus, label: 'Add Location' },
   freelancer: { icon: UserCircle, label: 'Edit Profile' },
   client: { icon: CalendarCheck, label: 'Book Reservation' },
 };
 
 export default function Sidebar() {
-  const role = normalizeRole(useSelector((state) => state.auth.user?.role));
-  const roleLabel = ROLE_LABELS[role];
-  const navItems = NAV_BY_ROLE[role];
-  const primaryAction = ACTION_BY_ROLE[role];
+  const role = getEffectiveRole(useSelector((state) => state.auth.user));
+  const roleLabel = ROLE_LABELS[role] || ROLE_LABELS.client;
+  const navItems = NAV_BY_ROLE[role] || NAV_BY_ROLE.client;
+  const primaryAction = ACTION_BY_ROLE[role] || ACTION_BY_ROLE.client;
   const nav = useNavigate();
   return (
     <aside className="fixed left-0 top-0 bottom-0 w-64 bg-white border-r border-slate-200 flex flex-col py-6 z-50">

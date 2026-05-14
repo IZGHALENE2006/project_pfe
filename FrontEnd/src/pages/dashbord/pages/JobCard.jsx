@@ -1,6 +1,6 @@
 import { MapPin, Banknote, History, Clock, Edit2, Trash2 } from 'lucide-react';
 
-export default function JobCard({ job, onEdit, onDelete, deleting }) {
+export default function JobCard({ job, onEdit, onDelete, onViewDetails, deleting }) {
   const isOpen = job.status === 'open';
 
   return (
@@ -21,6 +21,9 @@ export default function JobCard({ job, onEdit, onDelete, deleting }) {
             {job.status}
           </span>
           <h3 className="text-xl font-bold text-on-surface">{job.title}</h3>
+          <p className="text-xs font-semibold text-on-surface-variant mt-1">
+            {String(job?.salonName ?? '').trim() || 'Salon not specified'}
+          </p>
         </div>
 
         <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
@@ -102,7 +105,13 @@ export default function JobCard({ job, onEdit, onDelete, deleting }) {
                 {job.applicationsCount} Applications
               </span>
             </div>
-            <button className="text-primary text-sm font-bold hover:underline">View Details</button>
+            <button
+              type="button"
+              onClick={() => onViewDetails?.(job)}
+              className="text-primary text-sm font-bold hover:underline"
+            >
+              View Details
+            </button>
           </>
         ) : (
           <>
